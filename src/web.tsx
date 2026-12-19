@@ -4,12 +4,13 @@ import {
   boxTransform, clamp01, easeOutBack, innerRingRadius, outerRingRadius,
   resolveGeometry, ringFade, rowWidth,
 } from './geometry';
-import { otpThemeLight } from './theme';
+import { resolveTheme } from './theme';
+import { iconFrame, iconStrokes, strokeProgress, type IconKind } from './outcomeIcon';
 import { useOtpController, type OtpAnimatedFieldRef, type OtpFieldProps } from './useOtpController';
 import { useWebMotion } from './useWebMotion';
 
 export { otpThemeLight, otpThemeDark, type OtpTheme } from './theme';
-export type { OtpAnimatedFieldRef, OtpStatus } from './useOtpController';
+export type { OtpAnimatedFieldRef, OtpStatus, OtpVerifyResult } from './useOtpController';
 
 export type OtpAnimatedFieldProps = OtpFieldProps & {
   className?: string;
@@ -51,10 +52,48 @@ function circle(radius: number): CSSProperties {
   };
 }
 
+// Cache path data so only the drawing progress changes on each frame.
+function svgStrokes(kind: IconKind) {
+  return iconStrokes[kind].map(({ points, ...stroke }) => ({
+    ...stroke,
+    points: points.map(p => `${p.x},${p.y}`).join(' '),
+  }));
+}
+
+const paths = { warning: svgStrokes('warning'), 'connection-error': svgStrokes('connection-error') };
+
+function OutcomeIcon({ kind, color, radius, time }: {
+  kind: IconKind;
+  color: string;
+  radius: number;
+  time: number;
+}) {
+  const { scale, glow } = iconFrame(kind, time);
+  return (
+    <div style={{ ...circle(radius), transform: `scale(${scale})` }}>
+      <div style={{
+        ...circle(radius * 1.5), opacity: glow,
+        background: `radial-gradient(${withAlpha(color, 0.3)}, transparent 72%)`,
+      }} />
+      <svg viewBox="0 0 100 100" width="100%" height="100%" style={{ position: 'relative' }}
+        stroke={color} fill="none" strokeLinecap="round" strokeLinejoin="round">
+        {paths[kind].map(({ points, start, end, width }, index) => {
+          const t = strokeProgress(time, start, end);
+          return (
+            <polyline key={index} points={points}
+              strokeWidth={width} opacity={Math.min(1, t * 5)} pathLength="1"
+              strokeDasharray="1" strokeDashoffset={1 - t} />
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedFieldProps>(
   function OtpAnimatedField(props, ref) {
     const { length = 6, enabled = true } = props;
-    const theme = useMemo(() => ({ ...otpThemeLight, ...props.theme }), [props.theme]);
+    const theme = useMemo(() => resolveTheme(props.theme), [props.theme]);
     const reducedMotion = useReducedMotion();
     const { frame, motion } = useWebMotion();
     const field = useOtpController({ ...props, length, theme, reducedMotion, ref }, motion);
@@ -73,11 +112,11 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
     }, []);
 
     const g = useMemo(() => resolveGeometry(length, theme, width), [length, theme, width]);
-    const { morph, orbit, shake, success } = frame;
-    const { rings, scale } = ringFade(morph, success);
+    const { morph, orbit, shake, result } = frame;
+    const { rings, scale } = ringFade(morph, result);
     const inner = innerRingRadius(g);
     const outer = outerRingRadius(g);
-    const checkScale = easeOutBack(clamp01((success - 0.3) / 0.45));
+    const checkScale = easeOutBack(clamp01((result - 0.3) / 0.45));
     const side = g.boxSize;
     const corner = alphaBlend(theme.accentColor, theme.fillColor, 0.8);
 
@@ -102,9 +141,9 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               </div>
             )}
             {Array.from({ length }, (_, index) => {
-              const { x, y, scale, opacity } = boxTransform(g, index, morph, orbit, shake, success);
+              const { x, y, scale, opacity } = boxTransform(g, index, morph, orbit, shake, result);
               const digit = digits[index];
-              const active = field.focused && inputEditable && Math.min(caret, digits.length) === index;
+              const active = field.focused && inputEditable && Math.min(caret, digits.length, length - 1) === index;
               const { borderColor, boxShadow } = boxColors(theme, status, active);
               return (
                 <div key={index} style={{
@@ -122,14 +161,18 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
                   {digit ? (
                     <span key={digit} ref={reducedMotion ? undefined : pop}>{digit}</span>
                   ) : active && (
-                    <span ref={reducedMotion ? undefined : blink} style={{
+                    <span key={reducedMotion ? 'still' : 'blink'} ref={reducedMotion ? undefined : blink} style={{
                       height: side * 0.4, width: 2, borderRadius: 1, backgroundColor: theme.textColor,
                     }} />
                   )}
                 </div>
               );
             })}
-            {success > 0 && (
+            {(status === 'warning' || status === 'connection-error') && (
+              <OutcomeIcon kind={status} radius={inner * 0.7} time={result}
+                color={status === 'warning' ? theme.warningColor : theme.connectionErrorColor} />
+            )}
+            {status === 'success' && result > 0 && (
               <svg viewBox="0 0 100 100" style={{
                 ...circle(inner * 0.7), transform: `scale(${checkScale})`,
                 border: `2px solid ${theme.successColor}`,
@@ -137,10 +180,13 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               }}>
                 <path d="M29 51 L44 66 L73 35" fill="none" stroke={theme.successColor}
                   strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round"
-                  opacity={clamp01((success - 0.55) / 0.45)} />
+                  opacity={clamp01((result - 0.55) / 0.45)} />
               </svg>
             )}
           </div>
+          <span role="status" aria-atomic="true" style={{
+            position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)',
+          }}>{field.announcement}</span>
           <input
             type="text"
             inputMode="numeric"
@@ -157,6 +203,12 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             value={digits}
             onFocus={() => field.setFocused(true)}
             onBlur={() => field.setFocused(false)}
+            onKeyDown={(event) => {
+              if (props.autoVerify === false && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (!event.repeat) void field.verify();
+              }
+            }}
             onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? digits.length)}
             onChange={(event) => {
               const input = event.currentTarget;

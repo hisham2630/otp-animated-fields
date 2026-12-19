@@ -32,7 +32,8 @@ import {
   ringFade,
   type OtpGeometry,
 } from './geometry';
-import { otpThemeLight, type OtpTheme } from './theme';
+import { resolveTheme, type OtpTheme, type ResolvedOtpTheme } from './theme';
+import { NativeOutcomeIcon } from './NativeOutcomeIcon';
 import { useOtpAnimatedField } from './useOtpAnimatedField';
 import type { OtpAnimatedFieldRef, OtpStatus, OtpFieldProps } from './useOtpController';
 import { alphaBlend, boxColors, withAlpha } from './colors';
@@ -71,13 +72,14 @@ type BoxProps = {
   index: number;
   digit: string;
   geometry: OtpGeometry;
-  theme: OtpTheme;
+  theme: ResolvedOtpTheme;
   status: OtpStatus;
   focusedSlot: boolean;
+  reducedMotion: boolean;
   morph: SharedValue<number>;
   orbit: SharedValue<number>;
   shake: SharedValue<number>;
-  success: SharedValue<number>;
+  result: SharedValue<number>;
 };
 
 function OtpBox({
@@ -87,10 +89,11 @@ function OtpBox({
   theme,
   status,
   focusedSlot,
+  reducedMotion,
   morph,
   orbit,
   shake,
-  success,
+  result,
 }: BoxProps) {
   const showCursor = focusedSlot && !digit && status === 'idle';
   const cursor = useSharedValue(1);
@@ -103,18 +106,24 @@ function OtpBox({
       return;
     }
     cursor.value = 1;
+    if (reducedMotion) return;
     cursor.value = withRepeat(withTiming(0, { duration: 520 }), -1, true);
     return () => cancelAnimation(cursor);
-  }, [cursor, showCursor]);
+  }, [cursor, showCursor, reducedMotion]);
 
   useEffect(() => {
+    if (reducedMotion) {
+      pop.value = 1;
+      return;
+    }
     if (!digit) {
       pop.value = 0.6;
       return;
     }
     pop.value = 0.6;
     pop.value = withTiming(1, { duration: 180 });
-  }, [digit, pop]);
+    return () => cancelAnimation(pop);
+  }, [digit, pop, reducedMotion]);
 
   const cursorStyle = useAnimatedStyle(() => ({ opacity: cursor.value }));
   const digitStyle = useAnimatedStyle(() => ({
@@ -123,7 +132,7 @@ function OtpBox({
 
   const animatedStyle = useAnimatedStyle(() => {
     const { x, y, scale, opacity } = boxTransform(
-      geometry, index, morph.value, orbit.value, shake.value, success.value,
+      geometry, index, morph.value, orbit.value, shake.value, result.value,
     );
     return {
       opacity,
@@ -187,10 +196,10 @@ function OtpBox({
 
 type RingsProps = {
   geometry: OtpGeometry;
-  theme: OtpTheme;
+  theme: ResolvedOtpTheme;
   morph: SharedValue<number>;
   orbit: SharedValue<number>;
-  success: SharedValue<number>;
+  result: SharedValue<number>;
 };
 
 function OrbitDot({
@@ -201,7 +210,7 @@ function OrbitDot({
   accent,
   morph,
   orbit,
-  success,
+  result,
 }: {
   angle: number;
   outer: number;
@@ -210,10 +219,10 @@ function OrbitDot({
   accent: string;
   morph: SharedValue<number>;
   orbit: SharedValue<number>;
-  success: SharedValue<number>;
+  result: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => {
-    const { rings, scale } = ringFade(morph.value, success.value);
+    const { rings, scale } = ringFade(morph.value, result.value);
     const sweep = -orbit.value * Math.PI * 2;
     let rel = (angle - sweep) % (Math.PI * 2);
     if (rel < 0) rel += Math.PI * 2;
@@ -238,7 +247,7 @@ function OrbitDot({
   );
 }
 
-function OrbitRings({ geometry, theme, morph, orbit, success }: RingsProps) {
+function OrbitRings({ geometry, theme, morph, orbit, result }: RingsProps) {
   const c = { x: geometry.width / 2, y: geometry.height / 2 };
   const inner = innerRingRadius(geometry);
   const outer = outerRingRadius(geometry);
@@ -246,7 +255,7 @@ function OrbitRings({ geometry, theme, morph, orbit, success }: RingsProps) {
   const dots = Array.from({ length: dotCount }, (_, i) => (i / dotCount) * Math.PI * 2);
 
   const innerStyle = useAnimatedStyle(() => {
-    const { rings, scale } = ringFade(morph.value, success.value);
+    const { rings, scale } = ringFade(morph.value, result.value);
     return {
       opacity: rings,
       transform: [{ scale: Math.max(0.01, scale) }],
@@ -279,7 +288,7 @@ function OrbitRings({ geometry, theme, morph, orbit, success }: RingsProps) {
           accent={theme.accentColor}
           morph={morph}
           orbit={orbit}
-          success={success}
+          result={result}
         />
       ))}
     </View>
@@ -288,8 +297,8 @@ function OrbitRings({ geometry, theme, morph, orbit, success }: RingsProps) {
 
 type CheckProps = {
   geometry: OtpGeometry;
-  theme: OtpTheme;
-  success: SharedValue<number>;
+  theme: ResolvedOtpTheme;
+  result: SharedValue<number>;
 };
 
 function CheckLeg({
@@ -327,14 +336,14 @@ function CheckLeg({
   );
 }
 
-function SuccessCheck({ geometry, theme, success }: CheckProps) {
+function SuccessCheck({ geometry, theme, result }: CheckProps) {
   const inner = innerRingRadius(geometry);
   const radius = inner * 0.7;
   const size = radius * 2;
   const c = { x: geometry.width / 2, y: geometry.height / 2 };
 
   const style = useAnimatedStyle(() => {
-    const t = success.value;
+    const t = result.value;
     const pop = easeOutBack(clamp01((t - 0.3) / 0.45));
     return {
       opacity: t > 0.05 ? 1 : 0,
@@ -343,7 +352,7 @@ function SuccessCheck({ geometry, theme, success }: CheckProps) {
   });
 
   const draw = useAnimatedStyle(() => ({
-    opacity: clamp01((success.value - 0.55) / 0.45),
+    opacity: clamp01((result.value - 0.55) / 0.45),
   }));
 
   const r = radius;
@@ -399,20 +408,11 @@ function OtpAnimatedFieldInner(
     autoFocus = false,
     enabled = true,
     theme: themePartial,
-    hapticFeedback = false,
     testID,
     style,
-    onVerify,
-    onVerified,
-    onFailed,
-    onStatusChanged,
-    onCodeChange,
   } = props;
 
-  const theme = useMemo(
-    () => ({ ...otpThemeLight, ...themePartial }),
-    [themePartial],
-  );
+  const theme = useMemo(() => resolveTheme(themePartial), [themePartial]);
 
   const [maxWidth, setMaxWidth] = useState(360);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -432,19 +432,11 @@ function OtpAnimatedFieldInner(
     };
   }, []);
 
-  const field = useOtpAnimatedField({
-    length,
-    enabled,
-    theme,
-    hapticFeedback,
-    reducedMotion,
-    onVerify,
-    onVerified,
-    onFailed,
-    onStatusChanged,
-    onCodeChange,
-    ref,
-  });
+  const field = useOtpAnimatedField({ ...props, length, enabled, theme, reducedMotion, ref });
+
+  useEffect(() => {
+    if (field.announcement) AccessibilityInfo.announceForAccessibility(field.announcement);
+  }, [field.announcement]);
 
   const geometry = useMemo(
     () =>
@@ -487,7 +479,7 @@ function OtpAnimatedFieldInner(
           theme={theme}
           morph={field.morph}
           orbit={field.orbit}
-          success={field.success}
+          result={field.result}
         />
         {Array.from({ length }, (_, i) => (
           <OtpBox
@@ -498,17 +490,23 @@ function OtpAnimatedFieldInner(
             theme={theme}
             status={field.status}
             focusedSlot={field.focused && focusIndex === i}
+            reducedMotion={reducedMotion}
             morph={field.morph}
             orbit={field.orbit}
             shake={field.shake}
-            success={field.success}
+            result={field.result}
           />
         ))}
-        <SuccessCheck
-          geometry={geometry}
-          theme={theme}
-          success={field.success}
-        />
+        {field.status === 'warning' || field.status === 'connection-error' ? (
+          <NativeOutcomeIcon
+            kind={field.status}
+            geometry={geometry}
+            result={field.result}
+            color={field.status === 'warning' ? theme.warningColor : theme.connectionErrorColor}
+          />
+        ) : field.status === 'success' ? (
+          <SuccessCheck geometry={geometry} theme={theme} result={field.result} />
+        ) : null}
         <TextInput
           value={field.digits}
           onChangeText={field.onChangeText}
@@ -525,6 +523,8 @@ function OtpAnimatedFieldInner(
           importantForAutofill="yes"
           style={styles.hiddenInput}
           accessibilityLabel="One-time code"
+          accessibilityState={{ busy: field.status === 'verifying', disabled: !enabled }}
+          accessibilityHint={field.announcement || undefined}
         />
       </View>
     </View>

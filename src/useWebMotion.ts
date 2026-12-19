@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { clamp01, easeInOutCubic } from './geometry';
 import type { OtpMotion } from './useOtpController';
 
-const initial = { morph: 0, orbit: 0, success: 0, shake: 0 };
+const initial = { morph: 0, orbit: 0, result: 0, shake: 0 };
 
 export function useWebMotion() {
   const [frame, setFrame] = useState(initial);
@@ -31,7 +31,7 @@ export function useWebMotion() {
         orbitFrame = requestAnimationFrame(rotate);
       },
       stopOrbit,
-      animate(channel, to, ms) {
+      animate(channel, to, ms, linear) {
         const from = values[channel];
         if (ms <= 0 || from === to) {
           values[channel] = to;
@@ -43,7 +43,7 @@ export function useWebMotion() {
           let id = requestAnimationFrame(tick);
           function tick(now: number) {
             const progress = clamp01((now - start) / ms);
-            values[channel] = from + (to - from) * easeInOutCubic(progress);
+            values[channel] = from + (to - from) * (linear ? progress : easeInOutCubic(progress));
             setFrame({ ...values });
             if (progress < 1) {
               id = requestAnimationFrame(tick);

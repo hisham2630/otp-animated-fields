@@ -1,4 +1,4 @@
-import type { OtpTheme } from './theme';
+import type { ResolvedOtpTheme } from './theme';
 import type { OtpStatus } from './useOtpController';
 
 function hexRgb(color: string): { r: number; g: number; b: number } | null {
@@ -41,7 +41,7 @@ export function withAlpha(color: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-export function boxColors(theme: OtpTheme, status: OtpStatus, focused: boolean) {
+export function boxColors(theme: ResolvedOtpTheme, status: OtpStatus, focused: boolean) {
   let borderColor = theme.borderColor;
   let glow: string | undefined;
   let glowBlur = theme.glowBlur;
@@ -55,6 +55,9 @@ export function boxColors(theme: OtpTheme, status: OtpStatus, focused: boolean) 
   } else if (status === 'success') {
     borderColor = theme.successColor;
     glow = withAlpha(theme.successColor, 0.35);
+  } else if (status === 'warning' || status === 'connection-error') {
+    borderColor = status === 'warning' ? theme.warningColor : theme.connectionErrorColor;
+    glow = withAlpha(borderColor, 0.35);
   } else if (focused) {
     borderColor = theme.accentColor;
     glow = withAlpha(theme.accentColor, 0.45);

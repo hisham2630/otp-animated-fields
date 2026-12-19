@@ -26,15 +26,18 @@ before(async () => {
         window.unmount = () => root.unmount();
         window.reset = () => ref.current.reset();
         window.verify = () => ref.current.verify();
-        window.render = (enabled = true) => root.render(
+        window.render = (enabled = true, autoVerify = true, theme = {}) => root.render(
           <StrictMode>
-            <OtpAnimatedField ref={ref} length={4} autoFocus testID="otp" enabled={enabled}
-              theme={{ morphDurationMs: 80, minVerifyingMs: 110, successDurationMs: 100, errorDurationMs: 100 }}
+            <OtpAnimatedField ref={ref} length={4} autoFocus autoVerify={autoVerify} testID="otp" enabled={enabled}
+              theme={{ morphDurationMs: 80, minVerifyingMs: 110, successDurationMs: 100, errorDurationMs: 100,
+                warningDurationMs: 180, connectionErrorDurationMs: 200, ...theme }}
               onVerify={code => new Promise((resolve, reject) => requests.push({ code, resolve, reject }))}
               onStatusChanged={status => events.push(status)}
               onCodeChange={code => changes.push(code)}
               onVerified={code => events.push('ok ' + code)}
-              onFailed={() => events.push('failed')} />
+              onFailed={() => events.push('failed')}
+              onWarning={() => events.push('warned')}
+              onConnectionError={() => events.push('disconnected')} />
           </StrictMode>
         );
         render();
@@ -136,4 +139,115 @@ test('unmount during an orbit cancels completion callbacks', async t => {
   });
   await page.waitForTimeout(300);
   assert.deepEqual(await page.evaluate(() => events), ['verifying']);
+});
+
+for (const [outcome, callback] of [
+  ['success', 'ok 1234'], ['error', 'failed'],
+  ['warning', 'warned'], ['connection-error', 'disconnected'],
+]) {
+  test(`${outcome} dispatches only its own callback and respects the input lock`, async t => {
+    const { page, input } = await mount(t);
+    await input.fill('1234');
+    await page.evaluate(result => requests[0].resolve(result), outcome);
+    await page.waitForFunction(name => events.includes(name), callback);
+    const failed = outcome === 'error';
+    assert.deepEqual(await page.evaluate(() => events),
+      ['verifying', outcome, ...(failed ? ['idle'] : []), callback]);
+    assert.equal(await input.inputValue(), failed ? '' : '1234');
+    assert.equal(await input.isEditable(), failed);
+    if (!failed) {
+      await page.evaluate(() => verify());
+      assert.equal(await page.evaluate(() => requests.length), 1);
+      assert.equal(await input.getAttribute('aria-invalid'), 'false');
+      assert.equal(await page.getByTestId('otp').getAttribute('data-status'), outcome);
+    }
+    await page.evaluate(() => reset());
+    await page.locator('[data-status=idle]').waitFor();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await page.locator('svg').count(), 0);
+  });
+}
+
+test('manual input waits for verify or Enter and blocks repeated submissions', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, false));
+  await input.fill('0123');
+  assert.equal(await page.evaluate(() => requests.length), 0);
+  assert.equal(await input.isEditable(), true);
+  await input.press('Enter');
+  await input.press('Enter');
+  await page.evaluate(() => { verify(); verify(); });
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['0123']);
+  await page.evaluate(() => requests[0].resolve('error'));
+  await page.waitForFunction(() => events.includes('failed'));
+  await input.fill('9876');
+  assert.equal(await page.evaluate(() => requests.length), 1);
+  await page.evaluate(() => { verify(); verify(); });
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['0123', '9876']);
+  await page.evaluate(() => requests[1].resolve(true));
+  await page.waitForFunction(() => events.includes('ok 9876'));
+});
+
+for (const [outcome, message, callback] of [
+  ['warning', 'Verification warning.', 'warned'],
+  ['connection-error', 'Connection error. The code could not be verified.', 'disconnected'],
+]) {
+  test(`${outcome} supports reduced motion, custom colors and accessible feedback`, async t => {
+    const { page, input } = await mount(t, 'reduce');
+    await page.evaluate(() => render(true, true, {
+      warningColor: '#123456', connectionErrorColor: '#123456',
+      warningDurationMs: 30000, connectionErrorDurationMs: 30000,
+    }));
+    await input.fill('1234');
+    await page.evaluate(value => requests[0].resolve(value), outcome);
+    await page.waitForFunction(name => events.includes(name), callback);
+    assert.equal(await page.getByRole('status').textContent(), message);
+    assert.equal(await page.locator('svg').getAttribute('stroke'), '#123456');
+    assert.equal(await page.locator('polyline').first().getAttribute('stroke-dashoffset'), '0');
+    assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  });
+
+  test(`reset interrupts the ${outcome} drawing and cancels its callback`, async t => {
+    const { page, input } = await mount(t);
+    await page.evaluate(() => render(true, true, { warningDurationMs: 600, connectionErrorDurationMs: 600 }));
+    await input.fill('1234');
+    await page.evaluate(value => requests[0].resolve(value), outcome);
+    await page.waitForFunction(() => {
+      const offset = Number(document.querySelector('polyline')?.getAttribute('stroke-dashoffset'));
+      return offset > 0 && offset < 1;
+    });
+    await page.evaluate(() => reset());
+    await page.locator('[data-status=idle]').waitFor();
+    await input.fill('5678');
+    await page.evaluate(() => requests[1].resolve('success'));
+    await page.waitForFunction(() => events.includes('ok 5678'));
+    await page.waitForTimeout(250);
+    assert.deepEqual(await page.evaluate(() => events),
+      ['verifying', outcome, 'idle', 'verifying', 'success', 'ok 5678']);
+  });
+}
+
+test('a late warning cannot replace a connection error and the field never retries', async t => {
+  const { page, input } = await mount(t);
+  await input.fill('2222');
+  await page.evaluate(() => reset());
+  await page.locator('[data-status=idle]').waitFor();
+  await input.fill('3333');
+  await page.evaluate(() => requests[1].resolve('connection-error'));
+  await page.waitForFunction(() => events.includes('disconnected'));
+  await page.evaluate(() => requests[0].resolve('warning'));
+  await page.waitForTimeout(350);
+  assert.deepEqual(await page.evaluate(() => events),
+    ['verifying', 'idle', 'verifying', 'connection-error', 'disconnected']);
+  assert.equal(await page.evaluate(() => requests.length), 2);
+});
+
+test('unmount during warning suppresses the pending callback', async t => {
+  const { page, input } = await mount(t);
+  await input.fill('2222');
+  await page.evaluate(() => requests[0].resolve('warning'));
+  await page.locator('[data-status=warning]').waitFor();
+  await page.evaluate(() => unmount());
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => events), ['verifying', 'warning']);
 });

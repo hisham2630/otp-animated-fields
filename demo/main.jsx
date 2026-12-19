@@ -1,13 +1,21 @@
 import React, { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { OtpAnimatedField, otpThemeDark, otpThemeLight } from 'otp-animated-fields/web';
 
-const sample = '482916';
+const samples = [
+  { outcome: 'success', label: 'Success', code: '482916' },
+  { outcome: 'error', label: 'Error', code: '111111' },
+  { outcome: 'warning', label: 'Warning', code: '222222' },
+  { outcome: 'connection-error', label: 'Connection Error', code: '333333' },
+];
 const labels = {
   idle: 'Ready',
   verifying: 'Verifying…',
   success: 'Code verified',
   error: 'Incorrect code',
+  warning: 'Verification warning',
+  'connection-error': 'Connection error',
 };
 
 function Icon({ name }) {
@@ -16,7 +24,9 @@ function Icon({ name }) {
     moon: 'M21 13a9 9 0 0 1-10-10 9.2 9.2 0 1 0 10 10Z',
     reset: 'M3 4v6h6M3.5 10A8.5 8.5 0 1 1 5 17',
     success: 'M8 12l3 3 5-6M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
-    failure: 'M9 9l6 6m0-6-6 6M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+    warning: 'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4h.01',
+    'connection-error': 'M3 3l18 18M2 8l2-1.5M9 5a16 16 0 0 1 13 3M5 12l3-2m6 0q3 .5 5 2M8 16q3-2 5-1m-1 5h.01',
+    error: 'M9 9l6 6m0-6-6 6M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
     arrow: 'M5 19 19 5M6 5h13v13',
     lock: 'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3',
   };
@@ -31,6 +41,8 @@ function Icon({ name }) {
 function Demo() {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [status, setStatus] = useState('idle');
+  const [autoVerify, setAutoVerify] = useState(true);
+  const [code, setCode] = useState('');
   const [failed, setFailed] = useState(false);
   const field = useRef(null);
   const busy = status === 'verifying' || status === 'error';
@@ -42,7 +54,8 @@ function Demo() {
   }
 
   function tryCode(code) {
-    reset();
+    // Commit the reset first so selecting the same sample twice also fires input.
+    flushSync(reset);
     // Insert the sample through the same text input a visitor uses.
     const input = document.getElementById('sample-code');
     input.setRangeText(code, 0, input.value.length, 'end');
@@ -61,10 +74,10 @@ function Demo() {
       </header>
       <main>
         <h1>Animated OTP input</h1>
-        <p id="hint">Enter <code>{sample}</code> to verify. Any other six digits will fail.</p>
+        <p id="hint">Choose a sample below or enter its six digits.</p>
         <section aria-label="Try the OTP field">
           <div className="toolbar">
-            <span className="status" role="status" data-state={failed ? 'error' : status}>
+            <span className="status" data-state={failed ? 'error' : status}>
               {failed ? 'Incorrect code. Try again.' : labels[status]}
             </span>
             <button onClick={reset}><Icon name="reset" />Reset</button>
@@ -76,14 +89,32 @@ function Demo() {
             aria-label="Demo code"
             aria-describedby="hint"
             theme={dark ? otpThemeDark : otpThemeLight}
-            onVerify={async code => code === sample}
-            onCodeChange={() => setFailed(false)}
+            autoVerify={autoVerify}
+            onVerify={async value => samples.find(item => item.code === value)?.outcome ?? 'error'}
+            onCodeChange={value => { setCode(value); setFailed(false); }}
             onStatusChanged={setStatus}
             onFailed={() => setFailed(true)}
           />
+          <div className="mode">
+            <label>
+              <input type="checkbox" role="switch" checked={autoVerify}
+                onChange={event => { setAutoVerify(event.target.checked); reset(); }} />
+              Auto verify
+            </label>
+            {!autoVerify && (
+              <button disabled={status !== 'idle' || code.length !== 6}
+                onClick={() => field.current.verify()}>Verify</button>
+            )}
+          </div>
           <div className="actions">
-            <button disabled={busy} onClick={() => tryCode(sample)}><Icon name="success" />Try success</button>
-            <button disabled={busy} onClick={() => tryCode('482913')}><Icon name="failure" />Try failure</button>
+            {samples.map(item => (
+              <button key={item.code} disabled={busy} aria-pressed={code === item.code}
+                data-outcome={item.outcome} onClick={() => tryCode(item.code)}>
+                <Icon name={item.outcome} />
+                <span>{item.label}</span>
+                <code>{item.code}</code>
+              </button>
+            ))}
           </div>
         </section>
         <p className="note"><Icon name="lock" />Use sample digits only. Verification runs in your browser.</p>

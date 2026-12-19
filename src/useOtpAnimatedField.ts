@@ -14,11 +14,11 @@ export function useOtpAnimatedField(args: ControllerArgs) {
   const morph = useSharedValue(0);
   const orbit = useSharedValue(0);
   const shake = useSharedValue(0);
-  const success = useSharedValue(0);
+  const result = useSharedValue(0);
 
   const motion = useMemo<OtpMotion>(() => ({
-    animate(channel, to, duration) {
-      const value = { morph, shake, success }[channel];
+    animate(channel, to, duration, linear) {
+      const value = { morph, shake, result }[channel];
       if (duration <= 0) {
         value.value = to;
         return Promise.resolve();
@@ -26,7 +26,7 @@ export function useOtpAnimatedField(args: ControllerArgs) {
       return new Promise<void>((resolve) => {
         value.value = withTiming(
           to,
-          { duration, easing: Easing.inOut(Easing.cubic) },
+          { duration, easing: linear ? Easing.linear : Easing.inOut(Easing.cubic) },
           () => runOnJS(resolve)(),
         );
       });
@@ -40,14 +40,14 @@ export function useOtpAnimatedField(args: ControllerArgs) {
     },
     stopOrbit: () => cancelAnimation(orbit),
     reset() {
-      for (const value of [morph, orbit, shake, success]) {
+      for (const value of [morph, orbit, shake, result]) {
         cancelAnimation(value);
         value.value = 0;
       }
     },
     vibrate: (ms) => Vibration.vibrate(ms),
-  }), [morph, orbit, shake, success]);
+  }), [morph, orbit, shake, result]);
 
   const field = useOtpController(args, motion);
-  return { ...field, morph, orbit, shake, success };
+  return { ...field, morph, orbit, shake, result };
 }

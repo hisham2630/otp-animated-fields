@@ -1,8 +1,8 @@
 # otp-animated-fields
 
-Animated one-time code input for React on the web and React Native. The boxes orbit while verification runs, then collapse into a check mark on success or return and shake on failure.
+Animated one-time code input for React web and React Native. The digits orbit during verification, then show a check mark, shake on invalid input, or turn into a warning or connection error icon.
 
-**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Enter `482916` for success or any other six digits for failure. You can also use the demo buttons and switch between light and dark themes.
+**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Select a sample or type its code. Switch off **Auto verify** to try the Verify button or Enter.
 
 <table>
   <tr>
@@ -41,6 +41,24 @@ Animated one-time code input for React on the web and React Native. The boxes or
       </picture>
     </td>
   </tr>
+  <tr>
+    <th scope="col">Warning</th>
+    <th scope="col">Connection error</th>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/warning-dark.png">
+        <img src="./docs/screenshots/warning-light.png" alt="Amber triangle with a rounded outline and exclamation mark" width="480">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/connection-error-dark.png">
+        <img src="./docs/screenshots/connection-error-light.png" alt="Slate-blue Wi-Fi arcs crossed by a diagonal slash" width="480">
+      </picture>
+    </td>
+  </tr>
 </table>
 
 Inspired by Flutter [`otp_animated_fields`](https://pub.dev/packages/otp_animated_fields) ([source](https://github.com/draz26648/otp_animated_fields)). Implemented in TypeScript.
@@ -59,16 +77,47 @@ You can also install a revision that includes web support directly from GitHub. 
 npm install github:hisham2630/otp-animated-fields
 ```
 
+## Verification results
+
+Both entry points export `OtpVerifyResult` and `OtpStatus`. Existing boolean verifiers continue to work.
+
+```ts
+type OtpVerifyResult = boolean | 'success' | 'error' | 'warning' | 'connection-error';
+type OtpStatus = 'idle' | 'verifying' | 'success' | 'error' | 'warning' | 'connection-error';
+```
+
+Supply `onVerify(code: string): Promise<OtpVerifyResult>`. The sample codes below apply only to the demo. In your app, the result comes from your verifier.
+
+| Demo code | Result | Behavior | Optional callback after animation |
+| --- | --- | --- | --- |
+| `482916` | `true` or `'success'` | The digits collapse into a check mark. | `onVerified(code)` |
+| `111111` | `false`, `'error'` or a rejected promise | The boxes return, shake, clear, and become editable. | `onFailed()` |
+| `222222` | `'warning'` | An amber triangle draws itself and pulses once. | `onWarning()` |
+| `333333` | `'connection-error'` | Wi-Fi arcs and a slash appear with two soft pulses. | `onConnectionError()` |
+
+Success, warning, and connection error stay visible and lock the field until `ref.current?.reset()`. The component never retries verification. To distinguish a connectivity issue from an invalid code, catch the relevant error in your verifier and explicitly return `'connection-error'`. Unhandled rejections still trigger `onFailed()`.
+
+The demo uses this local verifier. Replace it with your application's verification request.
+
+```ts
+async function checkCode(code: string): Promise<OtpVerifyResult> {
+  if (code === '482916') return 'success';
+  if (code === '222222') return 'warning';
+  if (code === '333333') return 'connection-error';
+  return 'error';
+}
+```
+
 ## React web
 
 Use the `/web` entry point with React and React DOM. It includes the styles and uses browser animations. Web apps can omit React Native and Reanimated. In a framework with React Server Components, put the field and its callbacks in a client component.
 
 ```tsx
 import { useRef, useState } from 'react';
-import { OtpAnimatedField, type OtpAnimatedFieldRef } from 'otp-animated-fields/web';
+import { OtpAnimatedField, type OtpAnimatedFieldRef, type OtpVerifyResult } from 'otp-animated-fields/web';
 
 function VerifyCode({ checkCode, onSuccess }: {
-  checkCode: (code: string) => Promise<boolean>;
+  checkCode: (code: string) => Promise<OtpVerifyResult>;
   onSuccess: () => void;
 }) {
   const ref = useRef<OtpAnimatedFieldRef>(null);
@@ -87,8 +136,11 @@ function VerifyCode({ checkCode, onSuccess }: {
         onVerify={checkCode}
         onVerified={onSuccess}
         onFailed={() => setError('Verification failed. Please try again.')}
+        onWarning={() => setError('Check your account before continuing.')}
+        onConnectionError={() => setError('Check your connection and start again.')}
       />
       <p id="otp-error" role="alert">{error}</p>
+      {error && <button type="button" onClick={() => ref.current?.reset()}>Start again</button>}
     </>
   );
 }
@@ -114,14 +166,52 @@ import { OtpAnimatedField, otpThemeLight } from 'otp-animated-fields';
 />
 ```
 
-## Shared behavior
+## Manual verification
 
-- `onVerify(code)` runs automatically when the last digit is entered. Return a promise resolving to a boolean. A rejected promise or `false` clears the code after the error animation and calls `onFailed()`.
-- `onVerified(code)` runs after the check mark appears. The field stays locked until reset.
-- Call `ref.current?.verify()` to verify manually. A short code shakes and stays editable without sending a request.
-- Call `ref.current?.reset()` after resending a code. This clears the field and ignores any pending result.
-- `onCodeChange(code)` reports edits and clears. `onStatusChanged(status)` reports `idle`, `verifying`, `success`, or `error`.
-- Use `enabled={false}` to disable input. Both entry points export `otpThemeLight` (default) and `otpThemeDark`. Override individual colors, dimensions, or timings through `theme`.
+By default, `autoVerify` is `true` and entering the last digit starts verification. Set it to `false` to keep a complete code editable until you call `ref.current?.verify()`. On the web, pressing Enter in the field also verifies in manual mode. Repeated submissions are ignored while verification or its animation is running.
+
+```tsx
+import { useRef } from 'react';
+import { Button } from 'react-native';
+import {
+  OtpAnimatedField, type OtpAnimatedFieldRef, type OtpVerifyResult,
+} from 'otp-animated-fields';
+
+function ManualCode({ checkCode }: { checkCode: (code: string) => Promise<OtpVerifyResult> }) {
+  const ref = useRef<OtpAnimatedFieldRef>(null);
+  return (
+    <>
+      <OtpAnimatedField ref={ref} autoVerify={false} onVerify={checkCode} />
+      <Button title="Verify" onPress={() => ref.current?.verify()} />
+      <Button title="Reset" onPress={() => ref.current?.reset()} />
+    </>
+  );
+}
+```
+
+- Verifying a short code keeps the digits and gives error feedback without calling `onVerify` or `onFailed`.
+- `reset()` clears the field and cancels pending animations. Reset and unmount discard stale results. An API request already sent by your verifier may still finish.
+- `onCodeChange(code)` reports edits and clears. `onStatusChanged(status)` reports transitions, including `verifying` and the resulting status. Use `enabled={false}` to disable input.
+- Both platforms announce verification status to screen readers and respect reduced motion.
+
+## Themes
+
+Both entry points export `otpThemeLight` (default) and `otpThemeDark`. Older theme objects still work. Override only the properties you need. The new defaults in both themes are shown below.
+
+```tsx
+<OtpAnimatedField
+  onVerify={checkCode}
+  theme={{
+    ...otpThemeDark,
+    warningColor: '#F59E0B',
+    connectionErrorColor: '#64748B',
+    warningDurationMs: 1000,
+    connectionErrorDurationMs: 1100,
+  }}
+/>
+```
+
+The durations control the icon transitions after verification. The icons remain visible after those durations elapse.
 
 ## Development
 
@@ -132,6 +222,8 @@ npm run typecheck
 npm test
 npx playwright install chromium
 npm run test:web
+npm run build
+npm run build:demo
 ```
 
 Run `npm run screenshots` to refresh the light and dark previews from the React web component. To use an existing Chrome installation, set `PLAYWRIGHT_CHANNEL=chrome` for the web tests or screenshots.

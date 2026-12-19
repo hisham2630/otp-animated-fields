@@ -11,10 +11,13 @@ const bundle = await build({
       import { createRoot } from 'react-dom/client';
       import { OtpAnimatedField, otpThemeDark, otpThemeLight } from 'otp-animated-fields/web';
 
+      const results = { '482916': 'success', '222222': 'warning', '333333': 'connection-error' };
+      const ref = React.createRef();
+      window.reset = () => ref.current.reset();
       const dark = matchMedia('(prefers-color-scheme: dark)').matches;
       createRoot(document.querySelector('main')).render(
-        <OtpAnimatedField autoFocus theme={dark ? otpThemeDark : otpThemeLight}
-          onVerify={async code => code === '482916'} />
+        <OtpAnimatedField ref={ref} autoFocus theme={dark ? otpThemeDark : otpThemeLight}
+          onVerify={async code => results[code] ?? 'error'} />
       );
     `,
   },
@@ -57,6 +60,11 @@ try {
     await page.clock.runFor(800);
     await input.fill('482916');
     await capture('success', 'success', 2600);
+    for (const [code, outcome] of [['222222', 'warning'], ['333333', 'connection-error']]) {
+      await page.evaluate(() => window.reset());
+      await input.fill(code);
+      await capture(outcome, outcome, 2700);
+    }
     await page.close();
   }
 } finally {

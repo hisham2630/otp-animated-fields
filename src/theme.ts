@@ -1,4 +1,12 @@
-export type OtpTheme = {
+type OutcomeTheme = {
+  warningColor: string;
+  connectionErrorColor: string;
+  warningDurationMs: number;
+  connectionErrorDurationMs: number;
+};
+
+// Older callers can still supply a complete theme without the new properties.
+export type OtpTheme = Partial<OutcomeTheme> & {
   fillColor: string;
   borderColor: string;
   accentColor: string;
@@ -21,7 +29,11 @@ export type OtpTheme = {
   shakeAmplitude: number;
 };
 
+export type ResolvedOtpTheme = OtpTheme & OutcomeTheme;
+
 const timings = {
+  warningDurationMs: 1000,
+  connectionErrorDurationMs: 1100,
   orbitBoxScale: 0.64,
   morphDurationMs: 700,
   orbitPeriodMs: 2600,
@@ -36,24 +48,39 @@ const timings = {
   glowBlur: 18,
 } as const;
 
-export const otpThemeDark: OtpTheme = {
+export const otpThemeDark: ResolvedOtpTheme = {
   fillColor: '#1F1F26',
   borderColor: '#34343E',
   accentColor: '#FF5A3C',
   errorColor: '#FF4D4F',
   successColor: '#2ECC71',
+  warningColor: '#F59E0B',
+  connectionErrorColor: '#64748B',
   ringColor: 'rgba(255,255,255,0.2)',
   textColor: '#FFFFFF',
   ...timings,
 };
 
-export const otpThemeLight: OtpTheme = {
+export const otpThemeLight: ResolvedOtpTheme = {
   fillColor: '#F4F4F7',
   borderColor: '#DADAE2',
   accentColor: '#FF5A3C',
   errorColor: '#FF4D4F',
   successColor: '#2ECC71',
+  warningColor: '#F59E0B',
+  connectionErrorColor: '#64748B',
   ringColor: 'rgba(0,0,0,0.14)',
   textColor: '#16161A',
   ...timings,
 };
+
+export function resolveTheme(theme?: Partial<OtpTheme>): ResolvedOtpTheme {
+  return {
+    ...otpThemeLight,
+    ...theme,
+    warningColor: theme?.warningColor ?? otpThemeLight.warningColor,
+    connectionErrorColor: theme?.connectionErrorColor ?? otpThemeLight.connectionErrorColor,
+    warningDurationMs: theme?.warningDurationMs ?? timings.warningDurationMs,
+    connectionErrorDurationMs: theme?.connectionErrorDurationMs ?? timings.connectionErrorDurationMs,
+  };
+}

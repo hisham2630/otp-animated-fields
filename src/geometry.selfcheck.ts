@@ -1,3 +1,5 @@
+import { iconFrame, iconStrokes, strokeProgress, strokeSegments } from './outcomeIcon';
+import { resolveTheme, otpThemeLight, type OtpTheme } from './theme';
 import {
   resolveGeometry,
   rowCenter,
@@ -53,5 +55,29 @@ assert(convergence(1) === 1, 'convergence ends at 1');
 const tight = resolveGeometry(6, theme, 200);
 assert(tight.fit < 1, 'tight fit shrinks');
 assert(tight.boxSize < theme.boxSize, 'boxSize shrunk');
+
+// A fully specified pre-extension theme is still assignable.
+const { warningColor, warningDurationMs, connectionErrorColor, connectionErrorDurationMs, ...old } = otpThemeLight;
+const legacy: OtpTheme = old;
+const defaults = resolveTheme(legacy);
+assert(defaults.warningColor === '#F59E0B' && defaults.warningDurationMs === 1000, 'warning defaults');
+assert(defaults.connectionErrorColor === '#64748B' && defaults.connectionErrorDurationMs === 1100, 'connection defaults');
+assert(resolveTheme({ warningDurationMs: 0 }).warningDurationMs === 0, 'zero durations respected');
+
+for (const kind of ['warning', 'connection-error'] as const) {
+  for (const stroke of iconStrokes[kind]) {
+    const parts = strokeSegments(stroke);
+    assert(parts.length > 0, 'nonempty native path');
+    assert(Math.abs(parts[parts.length - 1].end - stroke.end) < 1e-9, 'native and web finish together');
+    for (const part of parts) {
+      assert(part.length > 0 && part.start < part.end, 'positive stroke length and time');
+      assert(strokeProgress(0, part.start, part.end) === 0, 'starts hidden');
+      assert(strokeProgress(1, part.start, part.end) === 1, 'fully drawn at rest');
+    }
+  }
+  assert(iconFrame(kind, 1).scale === 1, 'icon settles at natural size');
+  const pulsesAtMidpoint = iconFrame(kind, 0.86).scale > 1.01;
+  assert(pulsesAtMidpoint === (kind === 'warning'), 'single and double pulse differ');
+}
 
 console.log('geometry.selfcheck: ok');

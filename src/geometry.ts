@@ -149,10 +149,10 @@ export function travel(morph: number, index: number, length: number): number {
   return easeInOutCubic(clamp01(local));
 }
 
-/** Success collapse 0→1 over the first 45% of the success animation. */
-export function convergence(success: number): number {
+/** Orbit collapse 0→1 over the first 45% of the result animation. */
+export function convergence(result: number): number {
   'worklet';
-  return easeInCubic(clamp01(success / 0.45));
+  return easeInCubic(clamp01(result / 0.45));
 }
 
 /**
@@ -173,11 +173,11 @@ export function easeOutBack(t: number): number {
   return 1 + (c + 1) * x * x * x + c * x * x;
 }
 
-export function ringFade(morph: number, success: number): { rings: number; scale: number } {
+export function ringFade(morph: number, result: number): { rings: number; scale: number } {
   'worklet';
   const appear = clamp01((morph - 0.35) / 0.65);
   const eased = 1 - Math.pow(1 - appear, 3);
-  const outT = clamp01(success / 0.45);
+  const outT = clamp01(result / 0.45);
   const out = outT * outT * outT;
   return {
     rings: eased * (1 - out),
@@ -186,11 +186,11 @@ export function ringFade(morph: number, success: number): { rings: number; scale
 }
 
 export function boxTransform(
-  geometry: OtpGeometry, index: number, morph: number, orbit: number, shake: number, success: number,
+  geometry: OtpGeometry, index: number, morph: number, orbit: number, shake: number, result: number,
 ) {
   'worklet';
   const t = travel(morph, index, geometry.length);
-  const conv = convergence(success);
+  const conv = convergence(result);
   const shakeX = shakeOffset(shake) * geometry.boxSize * 0.16;
   const onOrbit = orbitCenter(geometry, index, orbit, 1 - conv);
   const inRow = rowCenter(geometry, index);
