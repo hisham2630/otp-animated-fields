@@ -56,6 +56,19 @@ const tight = resolveGeometry(6, theme, 200);
 assert(tight.fit < 1, 'tight fit shrinks');
 assert(tight.boxSize < theme.boxSize, 'boxSize shrunk');
 
+for (const length of [9, 15, 16]) {
+  const narrow = resolveGeometry(length, theme, 280);
+  assert(narrow.columns === Math.ceil(length / 2), 'long codes wrap evenly');
+  for (let i = 0; i < length; i++) {
+    const { x, y } = rowCenter(narrow, i);
+    const half = narrow.boxSize / 2;
+    assert(x >= half - 1e-6 && x + half <= 280 + 1e-6, 'box fits horizontally');
+    assert(y >= half && y + half <= narrow.height, 'box fits vertically');
+    assert(travel(1, i, length) === 1, 'every digit reaches the orbit');
+  }
+}
+assert(resolveGeometry(16, theme, 1200).columns === 16, 'wide layouts keep one row');
+
 // A fully specified pre-extension theme is still assignable.
 const { warningColor, warningDurationMs, connectionErrorColor, connectionErrorDurationMs, ...old } = otpThemeLight;
 const legacy: OtpTheme = old;

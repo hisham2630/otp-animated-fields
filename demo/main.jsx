@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { OtpAnimatedField, otpThemeDark, otpThemeLight } from 'otp-animated-fields/web';
 
-const samples = [
+const presets = [
   { outcome: 'success', label: 'Success', code: '482916' },
   { outcome: 'error', label: 'Error', code: '111111' },
   { outcome: 'warning', label: 'Warning', code: '222222' },
@@ -40,6 +40,11 @@ function Icon({ name }) {
 
 function Demo() {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const [length, setLength] = useState(6);
+  const samples = presets.map(item => ({
+    ...item,
+    code: item.code.repeat(Math.ceil(length / item.code.length)).slice(0, length),
+  }));
   const [status, setStatus] = useState('idle');
   const [autoVerify, setAutoVerify] = useState(true);
   const [code, setCode] = useState('');
@@ -74,7 +79,7 @@ function Demo() {
       </header>
       <main>
         <h1>Animated OTP input</h1>
-        <p id="hint">Choose a sample below or enter its six digits.</p>
+        <p id="hint">Choose a sample or enter {length} {length === 1 ? 'digit' : 'digits'}.</p>
         <section aria-label="Try the OTP field">
           <div className="toolbar">
             <span className="status" data-state={failed ? 'error' : status}>
@@ -84,6 +89,7 @@ function Demo() {
           </div>
           <OtpAnimatedField
             ref={field}
+            length={length}
             id="sample-code"
             className="field"
             aria-label="Demo code"
@@ -96,17 +102,23 @@ function Demo() {
             onFailed={() => setFailed(true)}
           />
           <div className="mode">
+            <select aria-label="Code length" value={length}
+              onChange={event => setLength(Number(event.target.value))}>
+              {Array.from({ length: 16 }, (_, i) => (
+                <option key={i} value={i + 1}>{i + 1} {i === 0 ? 'digit' : 'digits'}</option>
+              ))}
+            </select>
             <label>
               <input type="checkbox" role="switch" checked={autoVerify}
                 onChange={event => { setAutoVerify(event.target.checked); reset(); }} />
               Auto verify
             </label>
             {!autoVerify && (
-              <button disabled={status !== 'idle' || code.length !== 6}
+              <button disabled={status !== 'idle' || code.length !== length}
                 onClick={() => field.current.verify()}>Verify</button>
             )}
           </div>
-          <div className="actions">
+          <div className={length > 12 ? 'actions long' : 'actions'}>
             {samples.map(item => (
               <button key={item.code} disabled={busy} aria-pressed={code === item.code}
                 data-outcome={item.outcome} onClick={() => tryCode(item.code)}>

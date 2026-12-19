@@ -1,8 +1,8 @@
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { alphaBlend, boxColors, withAlpha } from './colors';
 import {
-  boxTransform, clamp01, easeOutBack, innerRingRadius, outerRingRadius,
-  resolveGeometry, ringFade, rowWidth,
+  boxTransform, clamp01, digitSize, easeOutBack, innerRingRadius, outerRingRadius,
+  resolveGeometry, ringFade, rowHeight, rowWidth,
 } from './geometry';
 import { resolveTheme } from './theme';
 import { iconFrame, iconStrokes, strokeProgress, type IconKind } from './outcomeIcon';
@@ -156,7 +156,7 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
                   backgroundImage: status === 'verifying'
                     ? `radial-gradient(circle ${side * 1.1}px at 100% 0%, ${corner}, ${theme.fillColor} 70%)`
                     : undefined,
-                  color: theme.textColor, fontSize: 24 * g.fit, fontWeight: 600, lineHeight: 1,
+                  color: theme.textColor, fontSize: digitSize(g), fontWeight: 600, lineHeight: 1,
                 }}>
                   {digit ? (
                     <span key={digit} ref={reducedMotion ? undefined : pop}>{digit}</span>
@@ -203,6 +203,20 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             value={digits}
             onFocus={() => field.setFocused(true)}
             onBlur={() => field.setFocused(false)}
+            onClick={event => {
+              if (g.columns === length || !inputEditable || event.detail !== 1) return;
+              // The single autofill input covers both rows. Map a tap to its visual slot.
+              const input = event.currentTarget;
+              const rect = input.getBoundingClientRect();
+              const second = event.clientY - rect.top >= rect.height / 2;
+              const count = second ? length - g.columns : g.columns;
+              const x = (event.clientX - rect.left) / rect.width - 0.5;
+              const col = Math.floor(count / 2 + x * rowWidth(g) / (side + g.gap));
+              const index = (second ? g.columns : 0) + Math.max(0, Math.min(count - 1, col));
+              const position = Math.min(index, digits.length);
+              input.setSelectionRange(position, position);
+              setCaret(position);
+            }}
             onKeyDown={(event) => {
               if (props.autoVerify === false && event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -223,8 +237,8 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               }
             }}
             style={{
-              position: 'absolute', top: (g.height - side) / 2, left: (g.width - rowWidth(g)) / 2,
-              width: rowWidth(g), height: side, opacity: 0, cursor: inputEditable ? 'text' : 'default',
+              position: 'absolute', top: (g.height - rowHeight(g)) / 2, left: (g.width - rowWidth(g)) / 2,
+              width: rowWidth(g), height: rowHeight(g), opacity: 0, cursor: inputEditable ? 'text' : 'default',
               padding: 0, border: 0, margin: 0, font: '16px monospace',
               textIndent: `calc(${side / 2}px - 0.5ch)`,
               letterSpacing: `calc(${side + g.gap}px - 1ch)`,

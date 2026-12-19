@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { OtpTheme, ResolvedOtpTheme } from './theme';
 
 type Outcome = 'success' | 'error' | 'warning' | 'connection-error';
@@ -88,6 +88,14 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     changeDigits('');
     changeStatus('idle');
   }, [cancel, changeDigits, changeStatus]);
+
+  // A code entered for the previous length must never complete the new challenge.
+  const previousLength = useRef(args.length);
+  useLayoutEffect(() => {
+    if (previousLength.current === args.length) return;
+    previousLength.current = args.length;
+    reset();
+  }, [args.length, reset]);
 
   const verify = useCallback(async () => {
     const { length, enabled, theme, reducedMotion, hapticFeedback } = latest.current;

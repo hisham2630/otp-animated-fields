@@ -4,6 +4,7 @@ export type Point = { x: number; y: number };
 /** Resolved sizes and positions for one layout pass. */
 export type OtpGeometry = {
   length: number;
+  columns: number;
   fit: number;
   boxSize: number;
   gap: number;
@@ -22,20 +23,22 @@ export type GeometryTheme = {
   orbitRadius?: number;
 };
 
-/** Fit `length` boxes to `maxWidth`; shrink proportionally when needed. */
+/** Keep short codes on one row. Balance longer codes over two rows on narrow screens. */
 export function resolveGeometry(
   length: number,
   theme: GeometryTheme,
   maxWidth: number,
 ): OtpGeometry {
-  if (length <= 0) {
-    throw new Error('length must be positive');
+  if (!Number.isSafeInteger(length) || length <= 0) {
+    throw new Error('length must be a positive integer');
   }
 
-  const naturalRowWidth = length * theme.boxSize + (length - 1) * theme.gap;
   const bounded = Number.isFinite(maxWidth) && maxWidth > 0;
-  const fit =
-    bounded && maxWidth < naturalRowWidth ? maxWidth / naturalRowWidth : 1;
+  const naturalWidth = (count: number) => count * theme.boxSize + (count - 1) * theme.gap;
+  // Below this scale a 24px digit would be smaller than 13px.
+  const wrap = length > 8 && bounded && maxWidth / naturalWidth(length) < 13 / 24;
+  const columns = wrap ? Math.ceil(length / 2) : length;
+  const fit = bounded ? Math.min(1, maxWidth / naturalWidth(columns)) : 1;
   const boxSize = theme.boxSize * fit;
   const gap = theme.gap * fit;
   const orbitBoxSize = boxSize * theme.orbitBoxScale;
@@ -50,23 +53,34 @@ export function resolveGeometry(
   }
 
   const orbitExtent = 2 * (orbitRadius + orbitBoxSize * EXTENT_FACTOR);
-  const rowWidth = length * boxSize + (length - 1) * gap;
+  const rowWidth = columns * boxSize + (columns - 1) * gap;
 
   return {
     length,
+    columns,
     fit,
     boxSize,
     gap,
     orbitBoxScale: theme.orbitBoxScale,
     orbitRadius,
     width: Math.max(rowWidth, orbitExtent),
-    height: Math.max(boxSize, orbitExtent),
+    height: Math.max(wrap ? 2 * boxSize + gap : boxSize, orbitExtent),
   };
 }
 
 export function rowWidth(g: OtpGeometry): number {
   'worklet';
-  return g.length * g.boxSize + (g.length - 1) * g.gap;
+  return g.columns * g.boxSize + (g.columns - 1) * g.gap;
+}
+
+export function rowHeight(g: OtpGeometry): number {
+  'worklet';
+  return g.columns === g.length ? g.boxSize : 2 * g.boxSize + g.gap;
+}
+
+export function digitSize(g: OtpGeometry): number {
+  const normal = 24 * g.fit;
+  return g.columns === g.length ? normal : Math.max(normal, Math.min(14, g.boxSize * 0.55));
 }
 
 export function orbitBoxSize(g: OtpGeometry): number {
@@ -86,13 +100,15 @@ export function center(g: OtpGeometry): Point {
   return { x: g.width / 2, y: g.height / 2 };
 }
 
-/** Center of box `index` in the idle row. */
+/** Center each row independently, including the shorter row of an odd-length code. */
 export function rowCenter(g: OtpGeometry, index: number): Point {
   'worklet';
-  const left = (g.width - rowWidth(g)) / 2;
+  const row = Math.floor(index / g.columns);
+  const count = row === 0 ? g.columns : g.length - g.columns;
+  const pitch = g.boxSize + g.gap;
   return {
-    x: left + index * (g.boxSize + g.gap) + g.boxSize / 2,
-    y: g.height / 2,
+    x: g.width / 2 + (index % g.columns - (count - 1) / 2) * pitch,
+    y: (g.height - rowHeight(g)) / 2 + row * pitch + g.boxSize / 2,
   };
 }
 

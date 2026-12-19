@@ -26,9 +26,9 @@ before(async () => {
         window.unmount = () => root.unmount();
         window.reset = () => ref.current.reset();
         window.verify = () => ref.current.verify();
-        window.render = (enabled = true, autoVerify = true, theme = {}) => root.render(
+        window.render = (enabled = true, autoVerify = true, theme = {}, length = 4) => root.render(
           <StrictMode>
-            <OtpAnimatedField ref={ref} length={4} autoFocus autoVerify={autoVerify} testID="otp" enabled={enabled}
+            <OtpAnimatedField ref={ref} length={length} autoFocus autoVerify={autoVerify} testID="otp" enabled={enabled}
               theme={{ morphDurationMs: 80, minVerifyingMs: 110, successDurationMs: 100, errorDurationMs: 100,
                 warningDurationMs: 180, connectionErrorDurationMs: 200, ...theme }}
               onVerify={code => new Promise((resolve, reject) => requests.push({ code, resolve, reject }))}
@@ -72,6 +72,50 @@ test('server rendering does not require a browser or native runtime', () => {
   const html = renderToString(createElement(OtpAnimatedField, { onVerify: async () => true }));
   assert.match(html, /one-time-code/);
   assert.match(html, /data-status="idle"/);
+});
+
+test('changing length cancels pending results and waits for the full 16 digits', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  await page.evaluate(() => render(true, true, {}, 6));
+  await input.fill('482916');
+  await page.locator('[data-status=verifying]').waitFor();
+  await page.evaluate(() => render(true, true, {}, 16));
+  await page.locator('[data-status=idle]').waitFor();
+  assert.equal(await input.inputValue(), '');
+  await page.evaluate(() => requests[0].resolve('warning'));
+  await input.fill('012345678901234');
+  assert.equal(await page.evaluate(() => requests.length), 1);
+  await input.press('5');
+  await page.evaluate(() => requests[1].resolve(true));
+  await page.waitForFunction(() => events.includes('ok 0123456789012345'));
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['482916', '0123456789012345']);
+  assert.equal(await page.evaluate(() => events.includes('warned')), false);
+  await page.evaluate(() => render(true, true, {}, 6));
+  await page.locator('[data-status=idle]').waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.isEditable(), true);
+});
+
+test('manual 16-digit paste wraps into two editable rows on a narrow screen', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, false, {}, 16));
+  await input.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '0123 4567 8901 2345');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await input.inputValue(), '0123456789012345');
+  const boxes = page.locator('[aria-hidden="true"] > div');
+  assert.equal(await boxes.count(), 16);
+  const first = await boxes.first().boundingBox();
+  const ninth = await boxes.nth(8).boundingBox();
+  assert.equal(ninth.x, first.x);
+  assert.ok(ninth.y > first.y + first.height);
+  await page.mouse.click(ninth.x + ninth.width / 2, ninth.y + ninth.height / 2);
+  assert.equal(await input.evaluate(el => el.selectionStart), 8);
+  assert.equal(await page.evaluate(() => requests.length), 0);
+  await input.press('Enter');
+  assert.equal(await page.evaluate(() => requests[0].code), '0123456789012345');
 });
 
 test('responsive input filters digits, orbits once per request and shows success', async t => {

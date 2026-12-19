@@ -25,6 +25,7 @@ import Animated, {
 import {
   boxTransform,
   clamp01,
+  digitSize,
   easeOutBack,
   innerRingRadius,
   outerRingRadius,
@@ -169,8 +170,8 @@ function OtpBox({
               digitStyle,
               {
                 color: theme.textColor,
-                fontSize: 24 * (geometry.fit || 1),
-                lineHeight: 24 * (geometry.fit || 1),
+                fontSize: digitSize(geometry),
+                lineHeight: digitSize(geometry),
               },
             ]}
           >

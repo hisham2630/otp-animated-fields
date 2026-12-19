@@ -2,7 +2,7 @@
 
 Animated one-time code input for React web and React Native. The digits orbit during verification, then show a check mark, shake on invalid input, or turn into a warning or connection error icon.
 
-**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Select a sample or type its code. Switch off **Auto verify** to try the Verify button or Enter.
+**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Choose a length from 1 to 16 digits, then select a sample or type its code. Switch off **Auto verify** to try the Verify button or Enter.
 
 <table>
   <tr>
@@ -77,6 +77,14 @@ You can also install a revision that includes web support directly from GitHub. 
 npm install github:hisham2630/otp-animated-fields
 ```
 
+## Code length
+
+Set `length` on React web or React Native. It defaults to `6` and accepts a positive integer. Long codes wrap into two rows when space is tight. Changing the length clears the field and ignores any pending result.
+
+```tsx
+<OtpAnimatedField length={16} onVerify={checkCode} />
+```
+
 ## Verification results
 
 Both entry points export `OtpVerifyResult` and `OtpStatus`. Existing boolean verifiers continue to work.
@@ -86,7 +94,7 @@ type OtpVerifyResult = boolean | 'success' | 'error' | 'warning' | 'connection-e
 type OtpStatus = 'idle' | 'verifying' | 'success' | 'error' | 'warning' | 'connection-error';
 ```
 
-Supply `onVerify(code: string): Promise<OtpVerifyResult>`. The sample codes below apply only to the demo. In your app, the result comes from your verifier.
+Supply `onVerify(code: string): Promise<OtpVerifyResult>`. The examples below use the demo's default six digits. The demo updates all four samples when you change the length.
 
 | Demo code | Result | Behavior | Optional callback after animation |
 | --- | --- | --- | --- |
