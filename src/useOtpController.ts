@@ -5,6 +5,14 @@ type Outcome = 'success' | 'error' | 'warning' | 'connection-error';
 export type OtpVerifyResult = boolean | Outcome;
 export type OtpStatus = 'idle' | 'verifying' | Outcome;
 
+/** Convert Arabic-Indic and Persian digits before stripping separators. Keep leading zeros. */
+export function normalizeOtpDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, digit => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, digit => String(digit.charCodeAt(0) - 0x06F0))
+    .replace(/\D/g, '');
+}
+
 const announcements = {
   idle: '',
   verifying: 'Verifying code.',
@@ -168,7 +176,7 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   const onChangeText = useCallback((text: string) => {
     const { length, enabled } = latest.current;
     if (enabled === false || statusRef.current !== 'idle') return;
-    const next = text.replace(/\D/g, '').slice(0, length);
+    const next = normalizeOtpDigits(text).slice(0, length);
     setAnnouncement('');
     changeDigits(next);
     if (latest.current.autoVerify !== false && next.length === length && next === digitsRef.current) {

@@ -81,6 +81,8 @@ npm install github:hisham2630/otp-animated-fields
 
 Set `length` on React web or React Native. It defaults to `6` and accepts a positive integer. Long codes wrap into two rows when space is tight. Changing the length clears the field and ignores any pending result.
 
+Both platforms convert Arabic-Indic and Persian digits to Western digits before display and verification. For example, `٠١٢٣٤٥` and `۰۱۲۳۴۵` both become `012345`. Leading zeros are preserved in `onCodeChange`, `onVerify`, and `onVerified`.
+
 ```tsx
 <OtpAnimatedField length={16} onVerify={checkCode} />
 ```

@@ -74,6 +74,37 @@ test('server rendering does not require a browser or native runtime', () => {
   assert.match(html, /data-status="idle"/);
 });
 
+test('Arabic-Indic keystrokes display and verify as Western digits', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  await page.evaluate(() => render(true, true, {}, 6));
+  await page.keyboard.type('١٢٣٤٥');
+  assert.equal(await input.inputValue(), '12345');
+  assert.equal(await page.evaluate(() => requests.length), 0);
+  await page.keyboard.type('٦');
+  assert.equal(await input.inputValue(), '123456');
+  assert.equal(await page.locator('[aria-hidden="true"]').textContent(), '123456');
+  assert.deepEqual(await page.evaluate(() => changes.slice(-6)),
+    ['1', '12', '123', '1234', '12345', '123456']);
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['123456']);
+  await page.evaluate(() => requests[0].resolve(true));
+  await page.waitForFunction(() => events.includes('ok 123456'));
+});
+
+test('formatted mixed Arabic, Persian and Western paste replaces partial input and keeps zeros', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, false, {}, 16));
+  await input.fill('99');
+  await input.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '٠١٢٣ ٤٥٦٧-٨٩۰۱ ۲۳45');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await input.inputValue(), '0123456789012345');
+  assert.equal(await page.evaluate(() => requests.length), 0);
+  await input.press('Enter');
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['0123456789012345']);
+});
+
 test('changing length cancels pending results and waits for the full 16 digits', async t => {
   const { page, input } = await mount(t, 'reduce');
   await page.evaluate(() => render(true, true, {}, 6));

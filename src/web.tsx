@@ -6,7 +6,7 @@ import {
 } from './geometry';
 import { resolveTheme } from './theme';
 import { iconFrame, iconStrokes, strokeProgress, type IconKind } from './outcomeIcon';
-import { useOtpController, type OtpAnimatedFieldRef, type OtpFieldProps } from './useOtpController';
+import { normalizeOtpDigits, useOtpController, type OtpAnimatedFieldRef, type OtpFieldProps } from './useOtpController';
 import { useWebMotion } from './useWebMotion';
 
 export { otpThemeLight, otpThemeDark, type OtpTheme } from './theme';
@@ -230,7 +230,7 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               field.onChangeText(input.value);
             }}
             onPaste={(event) => {
-              const code = event.clipboardData.getData('text').replace(/\D/g, '');
+              const code = normalizeOtpDigits(event.clipboardData.getData('text'));
               if (code.length >= length) {
                 event.preventDefault();
                 field.onChangeText(code);
