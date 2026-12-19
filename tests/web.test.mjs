@@ -22,6 +22,7 @@ before(async () => {
         const ref = createRef();
         window.events = [];
         window.changes = [];
+        window.rejections = [];
         window.requests = [];
         window.unmount = () => root.unmount();
         window.reset = () => ref.current.reset();
@@ -34,6 +35,7 @@ before(async () => {
               onVerify={code => new Promise((resolve, reject) => requests.push({ code, resolve, reject }))}
               onStatusChanged={status => events.push(status)}
               onCodeChange={code => changes.push(code)}
+              onInputRejected={reason => rejections.push(reason)}
               onVerified={code => events.push('ok ' + code)}
               onFailed={() => events.push('failed')}
               onWarning={() => events.push('warned')}
@@ -81,6 +83,7 @@ test('Arabic-Indic keystrokes display and verify as Western digits', async t => 
   assert.equal(await input.inputValue(), '12345');
   assert.equal(await page.evaluate(() => requests.length), 0);
   await page.keyboard.type('٦');
+  await page.waitForFunction(() => requests.length === 1);
   assert.equal(await input.inputValue(), '123456');
   assert.equal(await page.locator('[aria-hidden="true"]').textContent(), '123456');
   assert.deepEqual(await page.evaluate(() => changes.slice(-6)),
@@ -117,6 +120,7 @@ test('changing length cancels pending results and waits for the full 16 digits',
   await input.fill('012345678901234');
   assert.equal(await page.evaluate(() => requests.length), 1);
   await input.press('5');
+  await page.waitForFunction(() => requests.length === 2);
   await page.evaluate(() => requests[1].resolve(true));
   await page.waitForFunction(() => events.includes('ok 0123456789012345'));
   assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['482916', '0123456789012345']);
@@ -325,4 +329,116 @@ test('unmount during warning suppresses the pending callback', async t => {
   await page.evaluate(() => unmount());
   await page.waitForTimeout(300);
   assert.deepEqual(await page.evaluate(() => events), ['verifying', 'warning']);
+});
+
+async function paste(input, text) {
+  await input.evaluate((el, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', value);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+async function assertRejected(page, input, expectedLength, actualLength) {
+  await page.waitForFunction(() => rejections.length > 0 && events.includes('idle'));
+  assert.deepEqual(await page.evaluate(() => rejections), [
+    { type: 'too-long', expectedLength, actualLength },
+  ]);
+  assert.deepEqual(await page.evaluate(() => requests), []);
+  assert.deepEqual(await page.evaluate(() => events), ['error', 'idle']);
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.isEditable(), true);
+  assert.equal(await page.evaluate(() => changes.at(-1)), '');
+}
+
+for (const [length, valid, normalized, oversized, count] of [
+  [6, '123456', '123456', '12345678', 8],
+  [6, '٠١٢٣٤٥', '012345', '٠١٢٣٤٥٦٧', 8],
+  [6, '123-456', '123456', '1234-5678', 8],
+  [6, '٠1۲ ٣-۴5', '012345', '٠1۲ ٣-۴5۶٧', 8],
+  [16, '0123456789012345', '0123456789012345', '01234567890123456', 17],
+  [1, '٠', '0', '۰۱', 2],
+]) {
+  test(`automatic paste rejects ${oversized} in full and accepts ${valid} on retry`, async t => {
+    const { page, input } = await mount(t, 'reduce');
+    await page.evaluate(n => render(true, true, {}, n), length);
+    await page.waitForFunction(() => changes.length > 0);
+    assert.equal(await input.getAttribute('maxlength'), null);
+    await page.evaluate(() => { events.length = 0; changes.length = 0; });
+    await paste(input, oversized);
+    await assertRejected(page, input, length, count);
+    assert.deepEqual(await page.evaluate(() => changes), ['']);
+    await paste(input, valid);
+    await page.waitForFunction(() => requests.length === 1);
+    assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), [normalized]);
+    assert.equal(await input.inputValue(), normalized);
+  });
+}
+
+test('manual rejection clears the previous complete PIN, shakes, and prevents stale submission', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, false, { errorDurationMs: 400 }, 6));
+  await input.fill('654321');
+  await page.evaluate(() => { events.length = 0; changes.length = 0; });
+  await paste(input, '1234-5678');
+  await page.locator('[data-status=error]').waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await page.getByRole('status').textContent(), 'Expected 6 digits, but received 8.');
+  const box = page.locator('[aria-hidden="true"] > div').first();
+  const initialX = await box.evaluate(el => el.offsetLeft);
+  await page.waitForFunction(x => {
+    const el = document.querySelector('[aria-hidden="true"] > div');
+    return Math.abs(new DOMMatrix(getComputedStyle(el).transform).m41 - x) > 0.5;
+  }, initialX);
+  await page.evaluate(() => verify());
+  await assertRejected(page, input, 6, 8);
+  assert.deepEqual(await page.evaluate(() => changes), ['']);
+  await input.press('Enter');
+  await page.waitForFunction(() => events.length === 4);
+  assert.deepEqual(await page.evaluate(() => requests), []);
+  assert.equal(await page.evaluate(() => events.includes('failed')), false);
+});
+
+test('autofill and mobile input events cannot submit an oversized prefix', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, true, {}, 6));
+  await input.fill('01');
+  await page.evaluate(() => { events.length = 0; changes.length = 0; });
+  await input.fill('۰۱۲-٣٤٥ 67');
+  await assertRejected(page, input, 6, 8);
+  assert.deepEqual(await page.evaluate(() => changes), ['']);
+  await input.fill('012345');
+  await page.waitForFunction(() => requests.length === 1);
+  assert.equal(await page.evaluate(() => requests[0].code), '012345');
+});
+
+for (const automatic of [true, false]) {
+  test(`typing beyond the last slot rejects the whole burst (autoVerify=${automatic})`, async t => {
+    const { page, input } = await mount(t, 'reduce');
+    await page.evaluate(auto => render(true, auto, {}, 6), automatic);
+    await page.waitForFunction(() => changes.length > 0);
+    await page.evaluate(() => { events.length = 0; });
+    await page.keyboard.type('12345678');
+    await assertRejected(page, input, 6, 8);
+  });
+}
+
+test('reset and edits cancel pending keyboard submission', async t => {
+  const { page, input } = await mount(t);
+  await page.keyboard.type('1234');
+  await page.keyboard.press('Backspace');
+  await page.waitForTimeout(350);
+  assert.equal(await input.inputValue(), '123');
+  await page.keyboard.type('4');
+  await page.evaluate(() => reset());
+  await page.waitForTimeout(350);
+  assert.equal(await input.inputValue(), '');
+  assert.deepEqual(await page.evaluate(() => requests), []);
+});
+
+test('a separator following the last digit cannot trigger early verification', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  await page.keyboard.type('1234-56');
+  await assertRejected(page, input, 4, 6);
 });

@@ -520,7 +520,6 @@ function OtpAnimatedFieldInner(
           keyboardType="number-pad"
           textContentType="oneTimeCode"
           autoComplete="sms-otp"
-          maxLength={length}
           importantForAutofill="yes"
           style={styles.hiddenInput}
           accessibilityLabel="One-time code"

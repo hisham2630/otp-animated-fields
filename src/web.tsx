@@ -10,7 +10,7 @@ import { normalizeOtpDigits, useOtpController, type OtpAnimatedFieldRef, type Ot
 import { useWebMotion } from './useWebMotion';
 
 export { otpThemeLight, otpThemeDark, type OtpTheme } from './theme';
-export type { OtpAnimatedFieldRef, OtpStatus, OtpVerifyResult } from './useOtpController';
+export type { OtpAnimatedFieldRef, OtpInputRejection, OtpStatus, OtpVerifyResult } from './useOtpController';
 
 export type OtpAnimatedFieldProps = OtpFieldProps & {
   className?: string;

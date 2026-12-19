@@ -48,13 +48,12 @@ function Demo() {
   const [status, setStatus] = useState('idle');
   const [autoVerify, setAutoVerify] = useState(true);
   const [code, setCode] = useState('');
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState('');
   const field = useRef(null);
   const busy = status === 'verifying' || status === 'error';
 
   function reset() {
     field.current.reset();
-    setFailed(false);
     document.getElementById('sample-code').focus();
   }
 
@@ -82,8 +81,8 @@ function Demo() {
         <p id="hint">Choose a sample or enter {length} {length === 1 ? 'digit' : 'digits'}.</p>
         <section aria-label="Try the OTP field">
           <div className="toolbar">
-            <span className="status" data-state={failed ? 'error' : status}>
-              {failed ? 'Incorrect code. Try again.' : labels[status]}
+            <span className="status" data-state={error ? 'error' : status}>
+              {error || labels[status]}
             </span>
             <button onClick={reset}><Icon name="reset" />Reset</button>
           </div>
@@ -97,9 +96,11 @@ function Demo() {
             theme={dark ? otpThemeDark : otpThemeLight}
             autoVerify={autoVerify}
             onVerify={async value => samples.find(item => item.code === value)?.outcome ?? 'error'}
-            onCodeChange={value => { setCode(value); setFailed(false); }}
+            onCodeChange={value => { setCode(value); setError(''); }}
+            onInputRejected={({ expectedLength, actualLength }) =>
+              setError(`Expected ${expectedLength} ${expectedLength === 1 ? 'digit' : 'digits'}, but received ${actualLength}.`)}
             onStatusChanged={setStatus}
-            onFailed={() => setFailed(true)}
+            onFailed={() => setError('Incorrect code. Try again.')}
           />
           <div className="mode">
             <select aria-label="Code length" value={length}

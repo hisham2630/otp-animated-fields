@@ -87,6 +87,25 @@ Both platforms convert Arabic-Indic and Persian digits to Western digits before 
 <OtpAnimatedField length={16} onVerify={checkCode} />
 ```
 
+### Oversized PINs and codes
+
+Both platforms count digits after converting numeral systems and removing separators such as spaces and hyphens. For a six-digit field, `٠١٢-٣٤٥` becomes `012345`. Pasting `1234-5678` rejects all eight digits, clears any previous code, and shakes the empty boxes in red. The field then becomes editable again. Reduced motion skips the shake.
+
+Rejection calls `onCodeChange('')` and the optional `onInputRejected` callback. It never calls `onVerify` or `onFailed`. The rejection object contains only the reason and the two lengths. Both package entry points export its type, `OtpInputRejection`. Use those counts to display a message in your application's language.
+
+```tsx
+<OtpAnimatedField
+  length={6}
+  onVerify={checkCode}
+  onCodeChange={() => setMessage('')}
+  onInputRejected={({ expectedLength, actualLength }) =>
+    setMessage(`Expected ${expectedLength} digits, but received ${actualLength}.`)
+  }
+/>
+```
+
+The field reads the full input before checking its length. If you supply text through a custom keyboard or paste handler, pass it through without truncating it.
+
 ## Verification results
 
 Both entry points export `OtpVerifyResult` and `OtpStatus`. Existing boolean verifiers continue to work.
@@ -178,7 +197,9 @@ import { OtpAnimatedField, otpThemeLight } from 'otp-animated-fields';
 
 ## Manual verification
 
-By default, `autoVerify` is `true` and entering the last digit starts verification. Set it to `false` to keep a complete code editable until you call `ref.current?.verify()`. On the web, pressing Enter in the field also verifies in manual mode. Repeated submissions are ignored while verification or its animation is running.
+By default, `autoVerify` is `true`. When a single keystroke completes the code, the field waits 300 ms for another edit before submitting. This lets it reject a longer sequence typed in one burst. A pause at the configured length can still trigger verification. For prepaid cards or other codes that need confirmation, use `autoVerify={false}` so the user can review every digit before submitting.
+
+In manual mode, call `ref.current?.verify()` or press Enter in the web field. Repeated submissions are ignored while verification or its animation is running.
 
 ```tsx
 import { useRef } from 'react';

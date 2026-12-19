@@ -66,9 +66,9 @@ section {
   box-shadow: 0 2px 4px #21191005, 0 18px 48px #2119100e;
 }
 .toolbar { color: var(--subtle); }
-.toolbar button { margin-right: -8px; }
-.status { font-size: 14px; font-weight: 550; }
-.status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #96959e; }
+.toolbar button { margin-right: -8px; flex-shrink: 0; }
+.status { font-size: 14px; font-weight: 550; text-align: left; }
+.status::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #96959e; }
 .status[data-state="success"]::before { background: #2ecc71; }
 .status[data-state="error"]::before { background: #ff4d4f; }
 .status[data-state="verifying"]::before { background: var(--accent); }

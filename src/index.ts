@@ -6,4 +6,4 @@ export {
   type OtpTheme,
 } from './OtpAnimatedField';
 export { otpThemeDark, otpThemeLight } from './theme';
-export type { OtpVerifyResult } from './useOtpController';
+export type { OtpInputRejection, OtpVerifyResult } from './useOtpController';

@@ -4,6 +4,14 @@ import type { OtpTheme, ResolvedOtpTheme } from './theme';
 type Outcome = 'success' | 'error' | 'warning' | 'connection-error';
 export type OtpVerifyResult = boolean | Outcome;
 export type OtpStatus = 'idle' | 'verifying' | Outcome;
+export type OtpInputRejection = {
+  type: 'too-long';
+  expectedLength: number;
+  actualLength: number;
+};
+
+// A keyboard delivers one digit at a time, including fast scanner input.
+const TYPING_PAUSE_MS = 300;
 
 /** Convert Arabic-Indic and Persian digits before stripping separators. Keep leading zeros. */
 export function normalizeOtpDigits(text: string): string {
@@ -38,6 +46,7 @@ export type OtpFieldProps = {
   onVerify: (code: string) => Promise<OtpVerifyResult>;
   onVerified?: (code: string) => void;
   onFailed?: () => void;
+  onInputRejected?: (reason: OtpInputRejection) => void;
   onWarning?: () => void;
   onConnectionError?: () => void;
   onStatusChanged?: (status: OtpStatus) => void;
@@ -67,14 +76,15 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   const digitsRef = useRef('');
   const statusRef = useRef<OtpStatus>('idle');
   const sequence = useRef(0);
+  const pendingInput = useRef<{ timer: ReturnType<typeof setTimeout>; overflow?: number } | null>(null);
   const cancelHold = useRef<(() => void) | null>(null);
   const latest = useRef(args);
   latest.current = args;
 
-  const changeStatus = useCallback((next: OtpStatus) => {
+  const changeStatus = useCallback((next: OtpStatus, message = announcements[next]) => {
     statusRef.current = next;
     setStatus(next);
-    if (next !== 'idle') setAnnouncement(announcements[next]);
+    if (next !== 'idle') setAnnouncement(message);
     latest.current.onStatusChanged?.(next);
   }, []);
 
@@ -84,11 +94,17 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     latest.current.onCodeChange?.(next);
   }, []);
 
+  const cancelInput = useCallback(() => {
+    if (pendingInput.current) clearTimeout(pendingInput.current.timer);
+    pendingInput.current = null;
+  }, []);
+
   const cancel = useCallback(() => {
     sequence.current++;
+    cancelInput();
     cancelHold.current?.();
     motion.reset();
-  }, [motion]);
+  }, [cancelInput, motion]);
 
   const reset = useCallback(() => {
     cancel();
@@ -105,9 +121,34 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     reset();
   }, [args.length, reset]);
 
+  const playError = useCallback(async (seq: number, cause: 'failed' | 'incomplete' | OtpInputRejection) => {
+    const { theme, reducedMotion, hapticFeedback, onInputRejected } = latest.current;
+    const rejection = typeof cause === 'object' ? cause : null;
+    changeStatus('error', rejection
+      ? `Expected ${rejection.expectedLength} ${rejection.expectedLength === 1 ? 'digit' : 'digits'}, but received ${rejection.actualLength}.`
+      : announcements.error);
+    if (seq !== sequence.current) return;
+    if (rejection) onInputRejected?.(rejection);
+    if (seq !== sequence.current) return;
+    if (hapticFeedback) motion.vibrate(40);
+    if (!rejection) {
+      await motion.animate('morph', 0, reducedMotion ? 0 : theme.morphDurationMs);
+      if (seq !== sequence.current) return;
+      motion.stopOrbit();
+    }
+    await motion.animate('shake', 1, reducedMotion ? 0 : theme.errorDurationMs);
+    if (seq !== sequence.current) return;
+    motion.reset();
+    if (cause === 'failed') changeDigits('');
+    if (seq !== sequence.current) return;
+    changeStatus('idle');
+    if (cause === 'failed' && seq === sequence.current) latest.current.onFailed?.();
+  }, [motion, changeDigits, changeStatus]);
+
   const verify = useCallback(async () => {
     const { length, enabled, theme, reducedMotion, hapticFeedback } = latest.current;
-    if (enabled === false || statusRef.current !== 'idle') return;
+    if (enabled === false || statusRef.current !== 'idle' || pendingInput.current?.overflow) return;
+    cancelInput();
     const code = digitsRef.current;
     const complete = code.length === length;
     const seq = ++sequence.current;
@@ -158,31 +199,52 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
       }
     }
 
-    changeStatus('error');
-    if (seq !== sequence.current) return;
-    if (hapticFeedback) motion.vibrate(40);
-    await motion.animate('morph', 0, duration(theme.morphDurationMs));
-    if (seq !== sequence.current) return;
-    motion.stopOrbit();
-    await motion.animate('shake', 1, duration(theme.errorDurationMs));
-    if (seq !== sequence.current) return;
-    motion.reset();
-    if (complete) changeDigits('');
-    if (seq !== sequence.current) return;
-    changeStatus('idle');
-    if (complete && seq === sequence.current) latest.current.onFailed?.();
-  }, [motion, changeDigits, changeStatus]);
+    await playError(seq, complete ? 'failed' : 'incomplete');
+  }, [motion, playError, changeStatus, cancelInput]);
 
   const onChangeText = useCallback((text: string) => {
     const { length, enabled } = latest.current;
     if (enabled === false || statusRef.current !== 'idle') return;
-    const next = normalizeOtpDigits(text).slice(0, length);
+    const next = normalizeOtpDigits(text);
+    const pending = pendingInput.current;
+    const overflow = pending?.overflow ?? 0;
+    // A separator after the final typed digit cannot confirm a PIN.
+    const typing = next.length === digitsRef.current.length + 1 ||
+      (pending !== null && next === digitsRef.current);
+    cancelInput();
+    // Native input can report the entire edit again before the clear reaches the UI.
+    const actualLength = overflow && next.length <= length ? overflow + next.length : next.length;
+    if (actualLength > length) {
+      const seq = ++sequence.current;
+      // Clear both the displayed value and the imperative verify() source immediately.
+      if (!overflow) changeDigits('');
+      if (seq !== sequence.current) return;
+      const reject = () => {
+        pendingInput.current = null;
+        void playError(seq, { type: 'too-long', expectedLength: length, actualLength });
+      };
+      if (typing) {
+        // Count the rest of a typing burst without retaining the rejected PIN.
+        pendingInput.current = { overflow: actualLength, timer: setTimeout(reject, TYPING_PAUSE_MS) };
+      } else {
+        reject();
+      }
+      return;
+    }
     setAnnouncement('');
     changeDigits(next);
     if (latest.current.autoVerify !== false && next.length === length && next === digitsRef.current) {
-      void verify();
+      if (typing) {
+        const timer = setTimeout(() => {
+          pendingInput.current = null;
+          if (latest.current.autoVerify !== false) void verify();
+        }, TYPING_PAUSE_MS);
+        pendingInput.current = { timer };
+      } else {
+        void verify();
+      }
     }
-  }, [changeDigits, verify]);
+  }, [cancelInput, changeDigits, playError, verify]);
 
   useImperativeHandle(args.ref, () => ({ reset, verify }), [reset, verify]);
 
