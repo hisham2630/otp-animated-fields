@@ -132,7 +132,7 @@ export function easeInCubic(t: number): number {
   return t * t * t;
 }
 
-function clamp01(v: number): number {
+export function clamp01(v: number): number {
   'worklet';
   return Math.min(1, Math.max(0, v));
 }
@@ -164,4 +164,41 @@ export function shakeOffset(shake: number): number {
   const t = clamp01(shake / 0.6);
   const swings = 3;
   return Math.sin(t * swings * 2 * Math.PI) * (1 - t);
+}
+
+export function easeOutBack(t: number): number {
+  'worklet';
+  const c = 1.70158;
+  const x = t - 1;
+  return 1 + (c + 1) * x * x * x + c * x * x;
+}
+
+export function ringFade(morph: number, success: number): { rings: number; scale: number } {
+  'worklet';
+  const appear = clamp01((morph - 0.35) / 0.65);
+  const eased = 1 - Math.pow(1 - appear, 3);
+  const outT = clamp01(success / 0.45);
+  const out = outT * outT * outT;
+  return {
+    rings: eased * (1 - out),
+    scale: (0.6 + 0.4 * eased) * (1 - 0.45 * out),
+  };
+}
+
+export function boxTransform(
+  geometry: OtpGeometry, index: number, morph: number, orbit: number, shake: number, success: number,
+) {
+  'worklet';
+  const t = travel(morph, index, geometry.length);
+  const conv = convergence(success);
+  const shakeX = shakeOffset(shake) * geometry.boxSize * 0.16;
+  const onOrbit = orbitCenter(geometry, index, orbit, 1 - conv);
+  const inRow = rowCenter(geometry, index);
+  const half = geometry.boxSize / 2;
+  return {
+    x: inRow.x + shakeX + (onOrbit.x - inRow.x) * t - half,
+    y: inRow.y + (onOrbit.y - inRow.y) * t - half,
+    scale: (1 + (geometry.orbitBoxScale - 1) * t) * (1 - 0.7 * conv),
+    opacity: 1 - conv,
+  };
 }

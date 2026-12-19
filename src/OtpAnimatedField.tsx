@@ -23,79 +23,25 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import {
-  convergence,
+  boxTransform,
+  clamp01,
+  easeOutBack,
   innerRingRadius,
-  orbitCenter,
   outerRingRadius,
   resolveGeometry,
-  rowCenter,
-  shakeOffset,
-  travel,
+  ringFade,
   type OtpGeometry,
 } from './geometry';
 import { otpThemeLight, type OtpTheme } from './theme';
-import {
-  useOtpAnimatedField,
-  type OtpAnimatedFieldRef,
-  type OtpStatus,
-} from './useOtpAnimatedField';
+import { useOtpAnimatedField } from './useOtpAnimatedField';
+import type { OtpAnimatedFieldRef, OtpStatus, OtpFieldProps } from './useOtpController';
+import { alphaBlend, boxColors, withAlpha } from './colors';
 
 export type { OtpAnimatedFieldRef, OtpStatus, OtpTheme };
 
-export type OtpAnimatedFieldProps = {
-  length?: number;
-  autoFocus?: boolean;
-  enabled?: boolean;
-  theme?: Partial<OtpTheme>;
-  hapticFeedback?: boolean;
-  testID?: string;
+export type OtpAnimatedFieldProps = OtpFieldProps & {
   style?: StyleProp<ViewStyle>;
-  onVerify: (code: string) => Promise<boolean>;
-  onVerified?: (code: string) => void;
-  onFailed?: () => void;
-  onStatusChanged?: (status: OtpStatus) => void;
-  onCodeChange?: (code: string) => void;
 };
-
-function hexRgb(color: string): { r: number; g: number; b: number } | null {
-  const hex = color.trim();
-  if (!hex.startsWith('#')) return null;
-  let h = hex.slice(1);
-  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-  if (h.length !== 6) return null;
-  return {
-    r: parseInt(h.slice(0, 2), 16),
-    g: parseInt(h.slice(2, 4), 16),
-    b: parseInt(h.slice(4, 6), 16),
-  };
-}
-
-/** Flutter `Color.alphaBlend`: src over dst. */
-function alphaBlend(src: string, dst: string, srcAlpha: number): string {
-  const s = hexRgb(src);
-  const d = hexRgb(dst);
-  if (!s || !d) return src;
-  const mix = (a: number, b: number) => Math.round(a * srcAlpha + b * (1 - srcAlpha));
-  return `rgb(${mix(s.r, d.r)},${mix(s.g, d.g)},${mix(s.b, d.b)})`;
-}
-
-function withAlpha(color: string, alpha: number): string {
-  const hex = color.trim();
-  if (!hex.startsWith('#')) return color;
-  const h = hex.slice(1);
-  const full =
-    h.length === 3
-      ? h
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : h;
-  if (full.length !== 6) return color;
-  const r = parseInt(full.slice(0, 2), 16);
-  const g = parseInt(full.slice(2, 4), 16);
-  const b = parseInt(full.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
-}
 
 type BoxFillStyle = ViewStyle & { experimental_backgroundImage?: string };
 
@@ -119,18 +65,6 @@ function boxFill(
   fill.experimental_backgroundImage =
     `radial-gradient(circle ${reach}px at 100% 0%, ${corner} 0%, ${theme.fillColor} 70%, ${theme.fillColor} 100%)`;
   return fill;
-}
-
-function clamp01(v: number): number {
-  'worklet';
-  return Math.min(1, Math.max(0, v));
-}
-
-function easeOutBack(t: number): number {
-  'worklet';
-  const c = 1.70158;
-  const x = t - 1;
-  return 1 + (c + 1) * x * x * x + c * x * x;
 }
 
 type BoxProps = {
@@ -158,7 +92,6 @@ function OtpBox({
   shake,
   success,
 }: BoxProps) {
-  const half = geometry.boxSize / 2;
   const showCursor = focusedSlot && !digit && status === 'idle';
   const cursor = useSharedValue(1);
   const pop = useSharedValue(digit ? 1 : 0.6);
@@ -189,49 +122,17 @@ function OtpBox({
   }));
 
   const animatedStyle = useAnimatedStyle(() => {
-    const t = travel(morph.value, index, geometry.length);
-    const conv = convergence(success.value);
-    const opacity = 1 - conv;
-    if (opacity <= 0) {
-      return { opacity: 0, transform: [{ scale: 0 }] };
-    }
-
-    const shakeX = shakeOffset(shake.value) * geometry.boxSize * 0.16;
-    const onOrbit = orbitCenter(geometry, index, orbit.value, 1 - conv);
-    const inRow = rowCenter(geometry, index);
-    const cx = inRow.x + shakeX + (onOrbit.x - inRow.x) * t;
-    const cy = inRow.y + (onOrbit.y - inRow.y) * t;
-    const scale =
-      (1 + (geometry.orbitBoxScale - 1) * t) * (1 - 0.7 * conv);
-
+    const { x, y, scale, opacity } = boxTransform(
+      geometry, index, morph.value, orbit.value, shake.value, success.value,
+    );
     return {
       opacity,
-      transform: [
-        { translateX: cx - half },
-        { translateY: cy - half },
-        { scale },
-      ],
+      transform: [{ translateX: x }, { translateY: y }, { scale }],
     };
-  }, [geometry, half, index]);
+  }, [geometry, index]);
 
   const radius = theme.borderRadius * (geometry.fit || 1);
-  let borderColor = theme.borderColor;
-  let glow: string | undefined;
-  let glowBlur = theme.glowBlur;
-  if (status === 'error') {
-    borderColor = theme.errorColor;
-    glow = withAlpha(theme.errorColor, 0.4);
-  } else if (status === 'verifying') {
-    borderColor = theme.accentColor;
-    glow = withAlpha(theme.accentColor, 0.25);
-    glowBlur = theme.glowBlur * 0.7;
-  } else if (status === 'success') {
-    borderColor = theme.successColor;
-    glow = withAlpha(theme.successColor, 0.35);
-  } else if (showCursor) {
-    borderColor = theme.accentColor;
-    glow = withAlpha(theme.accentColor, 0.45);
-  }
+  const { borderColor, boxShadow } = boxColors(theme, status, showCursor);
 
   return (
     <Animated.View
@@ -241,7 +142,7 @@ function OtpBox({
         {
           width: geometry.boxSize,
           height: geometry.boxSize,
-          boxShadow: glow ? `0px 0px ${glowBlur}px ${glow}` : undefined,
+          boxShadow,
         },
         animatedStyle,
       ]}
@@ -291,18 +192,6 @@ type RingsProps = {
   orbit: SharedValue<number>;
   success: SharedValue<number>;
 };
-
-function ringFade(morph: number, success: number): { rings: number; scale: number } {
-  'worklet';
-  const appear = clamp01((morph - 0.35) / 0.65);
-  const eased = 1 - Math.pow(1 - appear, 3);
-  const outT = clamp01(success / 0.45);
-  const out = outT * outT * outT;
-  return {
-    rings: eased * (1 - out),
-    scale: (0.6 + 0.4 * eased) * (1 - 0.45 * out),
-  };
-}
 
 function OrbitDot({
   angle,

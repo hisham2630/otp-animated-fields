@@ -1,7 +1,8 @@
 {
   "name": "otp-animated-fields",
   "version": "1.0.0",
-  "description": "Animated OTP input for React Native — boxes orbit while verification runs",
+  "description": "Animated OTP input for React and React Native — boxes orbit while verification runs",
+  "homepage": "https://hisham2630.github.io/otp-animated-fields/",
   "license": "MIT",
   "author": "hisham2630",
   "repository": {
@@ -11,29 +12,56 @@
   "main": "src/index.ts",
   "react-native": "src/index.ts",
   "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": { "web": ["dist/web.d.ts"] }
+  },
   "files": [
     "src",
+    "dist",
+    "docs/screenshots",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
+    "build": "tsc -p tsconfig.web.json && esbuild src/web.tsx --bundle --external:react --format=esm --jsx=automatic --outfile=dist/web.mjs",
+    "prepare": "npm run build",
+    "screenshots": "npm run build && node scripts/screenshots.mjs",
+    "build:demo": "npm run build && esbuild demo/main.jsx --bundle --minify --outfile=demo/app.js",
+    "demo": "npm run build:demo && esbuild --servedir=demo --serve=127.0.0.1:4173",
     "test": "tsx src/geometry.selfcheck.ts",
-    "typecheck": "tsc --noEmit"
+    "test:web": "npm run build && node --test tests/web.test.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit"
   },
   "peerDependencies": {
     "react": "*",
     "react-native": "*",
     "react-native-reanimated": ">=3"
   },
+  "peerDependenciesMeta": {
+    "react-native": { "optional": true },
+    "react-native-reanimated": { "optional": true }
+  },
   "devDependencies": {
     "@types/react": "^19.0.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.0",
     "react": "19.2.3",
+    "react-dom": "19.2.3",
     "react-native": "0.86.3",
     "react-native-reanimated": "4.5.1",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"
   },
   "keywords": [
+    "react",
     "react-native",
     "otp",
     "pin",
