@@ -51,15 +51,22 @@ function Demo() {
   });
   const [status, setStatus] = useState('idle');
   const [autoVerify, setAutoVerify] = useState(true);
+  const [preserveCodeOn, setPreserveCodeOn] = useState([]);
+  const [returned, setReturned] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const field = useRef(null);
-  const busy = status === 'verifying' || status === 'error';
+  const busy = status === 'verifying' || status === 'error' || preserveCodeOn.includes(status);
   const canVerify = dynamicLength ? code.length >= minLength && code.length <= maxLength : code.length === length;
 
   function reset() {
     field.current.reset();
     document.getElementById('sample-code').focus();
+  }
+
+  function finish(outcome) {
+    if (preserveCodeOn.includes(outcome)) setReturned(outcome);
+    else if (outcome === 'error') setError('Incorrect code. Try again.');
   }
 
   function tryCode(code) {
@@ -88,8 +95,9 @@ function Demo() {
           : `Choose a sample or enter ${length} ${length === 1 ? 'digit' : 'digits'}.`}</p>
         <section aria-label="Try the OTP field">
           <div className="toolbar">
-            <span className="status" data-state={error ? 'error' : status}>
-              {error || (status === 'error' && dynamicLength && code.length < minLength
+            <span className="status" data-state={error ? 'error' : returned || status}>
+              {error || (returned ? `${labels[returned]}. Select a digit to replace it.`
+                : status === 'error' && dynamicLength && code.length < minLength
                 ? `Enter at least ${minLength} ${minLength === 1 ? 'digit' : 'digits'}.`
                 : labels[status])}
             </span>
@@ -107,12 +115,15 @@ function Demo() {
             aria-describedby="hint"
             theme={dark ? otpThemeDark : otpThemeLight}
             autoVerify={!dynamicLength && autoVerify}
+            preserveCodeOn={preserveCodeOn}
             onVerify={async value => samples.find(item => item.code === value)?.outcome ?? 'error'}
-            onCodeChange={value => { setCode(value); setError(''); }}
+            onCodeChange={value => { setCode(value); setError(''); setReturned(''); }}
             onInputRejected={({ expectedLength, actualLength }) =>
               setError(`Expected ${dynamicLength ? 'at most ' : ''}${expectedLength} ${expectedLength === 1 ? 'digit' : 'digits'}, but received ${actualLength}.`)}
-            onStatusChanged={setStatus}
-            onFailed={() => setError('Incorrect code. Try again.')}
+            onStatusChanged={state => { setStatus(state); if (state !== 'idle') setReturned(''); }}
+            onFailed={() => finish('error')}
+            onWarning={() => finish('warning')}
+            onConnectionError={() => finish('connection-error')}
           />
           <div className="mode">
             <label>
@@ -156,11 +167,24 @@ function Demo() {
                 </select>
               </label>
             )}
-            {(dynamicLength || !autoVerify) && (
+            {(dynamicLength || !autoVerify || preserveCodeOn.length > 0 || returned) && (
               <button disabled={status !== 'idle' || !canVerify}
                 onClick={() => field.current.verify()}>Verify</button>
             )}
           </div>
+          <fieldset className="mode preservation">
+            <legend>Keep PIN after</legend>
+            {presets.filter(item => item.outcome !== 'success').map(({ outcome, label }) => (
+              <label key={outcome}>
+                <input type="checkbox" role="switch" checked={preserveCodeOn.includes(outcome)}
+                  disabled={status !== 'idle'}
+                  onChange={event => setPreserveCodeOn(event.target.checked
+                    ? [...preserveCodeOn, outcome]
+                    : preserveCodeOn.filter(value => value !== outcome))} />
+                {label}
+              </label>
+            ))}
+          </fieldset>
           <div className={(dynamicLength ? maxLength : length) > 12 ? 'actions long' : 'actions'}>
             {samples.map(item => (
               <button key={item.code} disabled={busy} aria-pressed={code === item.code}

@@ -9,6 +9,7 @@ import {
   travel,
   shakeOffset,
   convergence,
+  boxTransform,
   type GeometryTheme,
 } from './geometry';
 
@@ -84,6 +85,13 @@ for (const width of [200, 300, 360, 482, 1200]) {
       const orbit = orbitCenter(layout, i, 0.25);
       assert(Math.abs(Math.hypot(orbit.x - layout.width / 2, orbit.y - layout.height / 2) -
         layout.orbitRadius) < 1e-6, 'submitted PIN digit stays on the orbit');
+      const collapsed = boxTransform(layout, i, 1, 0.25, 0, 1);
+      const returning = boxTransform(layout, i, 0.5, 0.25, 0, 1);
+      const restored = boxTransform(layout, i, 0, 0.25, 0, 1);
+      assert(collapsed.opacity === 0 && returning.opacity > 0 && returning.opacity < 1,
+        'collapsed digits fade in during the return');
+      assert(restored.x === origin.x && restored.y === origin.y && restored.opacity === 1 && restored.scale === 1,
+        'the return ends at the original box before resetting motion');
     }
   }
 }

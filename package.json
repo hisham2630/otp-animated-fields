@@ -1,6 +1,6 @@
 {
   "name": "otp-animated-fields",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Animated OTP input for React and React Native — boxes orbit while verification runs",
   "homepage": "https://hisham2630.github.io/otp-animated-fields/",
   "license": "MIT",
@@ -36,7 +36,8 @@
     "screenshots": "npm run build && node scripts/screenshots.mjs",
     "build:demo": "npm run build && esbuild demo/main.jsx --bundle --minify --outfile=demo/app.js",
     "demo": "npm run build:demo && esbuild --servedir=demo --serve=127.0.0.1:4173",
-    "test": "tsx src/geometry.selfcheck.ts",
+    "test": "tsx src/geometry.selfcheck.ts && npm run test:native",
+    "test:native": "tsx --tsconfig tests/tsconfig.native.json --test tests/native.test.tsx",
     "test:web": "npm run build && node --test tests/web.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit"
   },
@@ -57,6 +58,7 @@
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
     "react-native-reanimated": "4.5.1",
+    "test-renderer": "1.2.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"
   },

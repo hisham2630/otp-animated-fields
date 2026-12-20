@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { OtpTheme, ResolvedOtpTheme } from './theme';
 
-type Outcome = 'success' | 'error' | 'warning' | 'connection-error';
+export type OtpPreservableOutcome = 'error' | 'warning' | 'connection-error';
+type Outcome = 'success' | OtpPreservableOutcome;
 export type OtpVerifyResult = boolean | Outcome;
 export type OtpStatus = 'idle' | 'verifying' | Outcome;
 export type OtpInputRejection = {
@@ -46,6 +47,8 @@ export type OtpFieldProps = {
   maxLength?: number;
   autoFocus?: boolean;
   autoVerify?: boolean;
+  /** Return to editing with the submitted digits after these unsuccessful outcomes. */
+  preserveCodeOn?: readonly OtpPreservableOutcome[];
   enabled?: boolean;
   theme?: Partial<OtpTheme>;
   hapticFeedback?: boolean;
@@ -84,6 +87,9 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   }
   const autoVerify = !dynamicLength && args.autoVerify !== false;
   const [digits, setDigits] = useState('');
+  // Each recovery requests focus once, even for consecutive failures of the same PIN.
+  const [recovery, setRecovery] = useState<{ code: string } | null>(null);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [status, setStatus] = useState<OtpStatus>('idle');
   const [announcement, setAnnouncement] = useState('');
   const [focused, setFocused] = useState(false);
@@ -94,7 +100,12 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   const cancelHold = useRef<(() => void) | null>(null);
   const config = { ...args, dynamicLength, minLength, maxLength, autoVerify };
   const latest = useRef(config);
-  latest.current = config;
+  useLayoutEffect(() => { latest.current = config; });
+
+  const recover = useCallback((code: string) => {
+    setRecovery({ code });
+    setSelection({ start: code.length, end: code.length });
+  }, []);
 
   const changeStatus = useCallback((next: OtpStatus, message = announcements[next]) => {
     statusRef.current = next;
@@ -123,6 +134,8 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
 
   const reset = useCallback(() => {
     cancel();
+    setRecovery(null);
+    setSelection({ start: 0, end: 0 });
     setAnnouncement('');
     changeDigits('');
     changeStatus('idle');
@@ -155,11 +168,14 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     await motion.animate('shake', 1, reducedMotion ? 0 : theme.errorDurationMs);
     if (seq !== sequence.current) return;
     motion.reset();
-    if (cause === 'failed') changeDigits('');
+    if (cause === 'failed') {
+      if (latest.current.preserveCodeOn?.includes('error')) recover(digitsRef.current);
+      else changeDigits('');
+    }
     if (seq !== sequence.current) return;
     changeStatus('idle');
     if (cause === 'failed' && seq === sequence.current) latest.current.onFailed?.();
-  }, [motion, changeDigits, changeStatus]);
+  }, [motion, changeDigits, changeStatus, recover]);
 
   const verify = useCallback(async () => {
     const { minLength, maxLength, enabled, theme, reducedMotion, hapticFeedback } = latest.current;
@@ -171,6 +187,7 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     const duration = (ms: number) => reducedMotion ? 0 : ms;
 
     if (complete) {
+      setRecovery(null);
       changeStatus('verifying');
       if (seq !== sequence.current) return;
       if (!reducedMotion) motion.startOrbit(theme.orbitPeriodMs);
@@ -208,30 +225,44 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
         await motion.animate('result', 1, duration(ms), outcome !== 'success');
         if (seq !== sequence.current) return;
         motion.stopOrbit();
-        if (outcome === 'success') latest.current.onVerified?.(code);
-        else if (outcome === 'warning') latest.current.onWarning?.();
+        if (outcome === 'success') {
+          latest.current.onVerified?.(code);
+          return;
+        }
+        if (latest.current.preserveCodeOn?.includes(outcome)) {
+          // Leave the icon fully drawn while the digits unfold from its center.
+          await motion.animate('morph', 0, duration(theme.morphDurationMs));
+          if (seq !== sequence.current) return;
+          motion.reset();
+          recover(code);
+          changeStatus('idle');
+          if (seq !== sequence.current) return;
+        }
+        if (outcome === 'warning') latest.current.onWarning?.();
         else latest.current.onConnectionError?.();
         return;
       }
     }
 
     await playError(seq, complete ? 'failed' : 'incomplete');
-  }, [motion, playError, changeStatus, cancelInput]);
+  }, [motion, playError, changeStatus, cancelInput, recover]);
 
-  const onChangeText = useCallback((text: string) => {
+  const onChangeText = useCallback((text: string, singleReplacement = false) => {
     const { maxLength, enabled } = latest.current;
     if (enabled === false || statusRef.current !== 'idle') return;
     const next = normalizeOtpDigits(text);
+    if (recovery && next === digitsRef.current) return;
     const pending = pendingInput.current;
     const overflow = pending?.overflow ?? 0;
     // A separator after the final typed digit cannot confirm a PIN.
-    const typing = next.length === digitsRef.current.length + 1 ||
+    const typing = singleReplacement || next.length === digitsRef.current.length + 1 ||
       (pending !== null && next === digitsRef.current);
     cancelInput();
     // Native input can report the entire edit again before the clear reaches the UI.
     const actualLength = overflow && next.length <= maxLength ? overflow + next.length : next.length;
     if (actualLength > maxLength) {
       const seq = ++sequence.current;
+      setRecovery(null);
       // Clear both the displayed value and the imperative verify() source immediately.
       if (!overflow) changeDigits('');
       if (seq !== sequence.current) return;
@@ -249,7 +280,8 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     }
     setAnnouncement('');
     changeDigits(next);
-    if (latest.current.autoVerify && next.length === maxLength && next === digitsRef.current) {
+    // Deleting and retyping a digit can reconstruct the same submitted PIN.
+    if (latest.current.autoVerify && next.length === maxLength && next === digitsRef.current && next !== recovery?.code) {
       if (typing) {
         const timer = setTimeout(() => {
           pendingInput.current = null;
@@ -260,7 +292,7 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
         void verify();
       }
     }
-  }, [cancelInput, changeDigits, playError, verify]);
+  }, [cancelInput, changeDigits, playError, recovery, verify]);
 
   useImperativeHandle(args.ref, () => ({ reset, verify }), [reset, verify]);
 
@@ -272,7 +304,8 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     ? Math.min(maxLength, submitted ? digits.length : digits.length + 1)
     : length;
   return {
-    digits, status, focused, setFocused, onChangeText, verify, announcement, boxCount, autoVerify,
+    digits, status, focused, setFocused, onChangeText, verify, announcement, boxCount, autoVerify, maxLength,
+    recovery, selection, setSelection,
     inputEditable: args.enabled !== false && status === 'idle',
   };
 }

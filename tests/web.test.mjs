@@ -1,3 +1,4 @@
+/* global changes, events, rejections, render, requests, reset, unmount, verify */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { build } from 'esbuild';
@@ -338,6 +339,172 @@ async function paste(input, text) {
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   }, text);
 }
+
+const preserveCodeOn = ['error', 'warning', 'connection-error'];
+
+async function pressBox(page, index) {
+  const box = await page.locator('[aria-hidden=true] > div').nth(index).boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+for (const [outcome, callback] of [
+  ['error', 'failed'], ['warning', 'warned'], ['connection-error', 'disconnected'],
+]) {
+  test(`preserved ${outcome} finishes feedback before restoring and focuses exactly once`, async t => {
+    const { page, input } = await mount(t);
+    await page.evaluate(preserveCodeOn => render(true, true, { morphDurationMs: 220 }, 4, { preserveCodeOn }), preserveCodeOn);
+    await input.fill('٠۰1۲');
+    await input.blur();
+    await page.evaluate(result => requests[0].resolve(result), outcome);
+    if (outcome !== 'error') {
+      await page.waitForFunction(() => [...document.querySelectorAll('polyline')].length > 0 &&
+        [...document.querySelectorAll('polyline')].every(el => el.getAttribute('stroke-dashoffset') === '0'));
+      await page.waitForFunction(() => {
+        const opacity = Number(document.querySelector('[aria-hidden=true] > div')?.style.opacity);
+        return opacity > 0 && opacity < 1;
+      });
+      assert.equal(await input.isEditable(), false);
+      await page.evaluate(() => { verify(); verify(); });
+    }
+    await page.waitForFunction(name => events.includes(name), callback);
+    assert.deepEqual(await page.evaluate(() => events), ['verifying', outcome, 'idle', callback]);
+    assert.deepEqual(await page.evaluate(() => changes), ['0012']);
+    assert.equal(await input.isEditable(), true);
+    assert.equal(await input.evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.locator('svg').count(), 0);
+    await paste(input, '٠۰-۱۲');
+    await input.press('Backspace');
+    await page.keyboard.type('۲');
+    await page.waitForTimeout(380);
+    assert.equal(await page.evaluate(() => requests.length), 1);
+    await pressBox(page, 1);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await page.keyboard.type('۷');
+    assert.equal(await input.inputValue(), '0712');
+    await page.waitForFunction(() => requests.length === 2);
+    assert.equal(await page.evaluate(() => requests[1].code), '0712');
+    await page.evaluate(() => requests[1].resolve(true));
+    await page.waitForFunction(() => events.includes('ok 0712'));
+    assert.equal(await input.isEditable(), false);
+    assert.deepEqual(await page.evaluate(() => events),
+      ['verifying', outcome, 'idle', callback, 'verifying', 'success', 'ok 0712']);
+  });
+}
+
+test('manual correction supports arrows, selections, full paste, reset and unselected outcomes', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  await page.evaluate(() => render(true, false, {}, 4, { preserveCodeOn: ['error'] }));
+  await input.fill('1234');
+  await input.press('Enter');
+  await page.evaluate(() => requests[0].reject(new Error()));
+  await page.waitForFunction(() => events.includes('failed'));
+  await input.press('ArrowLeft');
+  await input.press('ArrowLeft');
+  await page.keyboard.type('٨');
+  assert.equal(await input.inputValue(), '1284');
+  await input.press('Shift+ArrowLeft');
+  await input.press('Shift+ArrowLeft');
+  await page.keyboard.type('۷');
+  assert.equal(await input.inputValue(), '174');
+  await input.press('Backspace');
+  assert.equal(await input.inputValue(), '14');
+  await paste(input, '٠-۹۸ ٧');
+  assert.equal(await input.inputValue(), '0987');
+  assert.equal(await page.evaluate(() => requests.length), 1);
+  await input.press('Enter');
+  await page.evaluate(() => requests[1].resolve('warning'));
+  await page.waitForFunction(() => events.includes('warned'));
+  assert.equal(await input.isEditable(), false);
+  await page.evaluate(() => reset());
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
+test('dynamic corrections keep the trailing slot and replace wrapped digits and whole PINs in RTL', async t => {
+  const { page, input, boxes } = await mountDynamic(t, { preserveCodeOn });
+  for (let n = 1; n <= 16; n++) {
+    const code = '0123456789012345'.slice(0, n);
+    await input.fill(code);
+    await input.press('Enter');
+    await page.evaluate(() => requests.at(-1).resolve('connection-error'));
+    await page.waitForFunction(n => events.filter(x => x === 'disconnected').length === n, n);
+    assert.equal(await input.inputValue(), code);
+    assert.equal(await boxes.count(), Math.min(16, n + 1));
+    await pressBox(page, n - 1);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [n - 1, n]);
+    await page.keyboard.type('۶');
+    assert.equal(await input.inputValue(), code.slice(0, -1) + '6');
+    assert.equal(await page.evaluate(() => requests.length), n);
+  }
+  await paste(input, '٠۱۲-٣٤');
+  assert.equal(await input.inputValue(), '01234');
+  await input.evaluate(el => el.setSelectionRange(1, 4));
+  await paste(input, '۷۸');
+  assert.equal(await input.inputValue(), '0784');
+  await page.evaluate(() => reset());
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await boxes.count(), 1);
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
+test('reset during the icon return cancels restoration, focus and the callback', async t => {
+  const { page, input } = await mount(t);
+  await page.evaluate(() => render(true, true, { morphDurationMs: 400 }, 4, { preserveCodeOn: ['warning'] }));
+  await input.fill('1111');
+  await input.blur();
+  await page.evaluate(() => requests[0].resolve('warning'));
+  await page.waitForFunction(() => {
+    const opacity = Number(document.querySelector('svg')?.parentElement.style.opacity);
+    return opacity > 0 && opacity < 1;
+  });
+  await page.evaluate(() => reset());
+  await page.waitForTimeout(450);
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.evaluate(el => el === document.activeElement), false);
+  assert.deepEqual(await page.evaluate(() => events), ['verifying', 'warning', 'idle']);
+});
+
+test('a disabled connection-error recovery waits for explicit permission and a fresh submit', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  await page.evaluate(preserveCodeOn => render(true, true, {}, 4, { preserveCodeOn }), preserveCodeOn);
+  await input.fill('0123');
+  await page.evaluate(preserveCodeOn => render(false, true, {}, 4, { preserveCodeOn }), preserveCodeOn);
+  await page.locator('input:disabled').waitFor();
+  await page.evaluate(() => requests[0].resolve('connection-error'));
+  await page.waitForFunction(() => events.includes('disconnected'));
+  await page.evaluate(() => { verify(); verify(); });
+  assert.equal(await input.inputValue(), '0123');
+  assert.equal(await input.evaluate(el => el === document.activeElement), false);
+  await page.evaluate(preserveCodeOn => render(true, true, {}, 4, { preserveCodeOn }), preserveCodeOn);
+  await page.locator('input:focus').waitFor();
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => requests.length), 1);
+  await input.press('Enter');
+  await page.evaluate(() => { verify(); requests[1].resolve(false); });
+  await page.waitForFunction(() => events.includes('failed'));
+  assert.deepEqual(await page.evaluate(() => events),
+    ['verifying', 'connection-error', 'idle', 'disconnected', 'verifying', 'error', 'idle', 'failed']);
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['0123', '0123']);
+});
+
+test('fixed preservation selects a digit at every length and reset cancels correction timers', async t => {
+  const { page, input } = await mount(t, 'reduce');
+  for (let n = 1; n <= 16; n++) {
+    await page.evaluate(n => render(true, true, {}, n, { preserveCodeOn: ['error'], name: String(n) }), n);
+    await page.locator(`input[name="${n}"]`).waitFor();
+    const code = '0123456789012345'.slice(0, n);
+    await input.fill(code);
+    await page.evaluate(() => { verify(); requests.at(-1).resolve(false); });
+    await page.waitForFunction(n => events.filter(e => e === 'failed').length === n, n);
+    await pressBox(page, n - 1);
+    await page.keyboard.type('٩');
+    assert.equal(await input.inputValue(), code.slice(0, -1) + '9');
+    await page.evaluate(() => reset());
+    assert.equal(await input.inputValue(), '');
+  }
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => requests.length), 16);
+});
 
 async function assertRejected(page, input, expectedLength, actualLength) {
   await page.waitForFunction(() => rejections.length > 0 && events.includes('idle'));

@@ -7,16 +7,14 @@ import {
   useSharedValue,
   withRepeat,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { useOtpController, type ControllerArgs, type OtpMotion } from './useOtpController';
 
-export function useOtpAnimatedField(args: ControllerArgs) {
-  const morph = useSharedValue(0);
-  const orbit = useSharedValue(0);
-  const shake = useSharedValue(0);
-  const result = useSharedValue(0);
-
-  const motion = useMemo<OtpMotion>(() => ({
+function createMotion(
+  morph: SharedValue<number>, orbit: SharedValue<number>, shake: SharedValue<number>, result: SharedValue<number>,
+): OtpMotion {
+  return {
     animate(channel, to, duration, linear) {
       const value = { morph, shake, result }[channel];
       if (duration <= 0) {
@@ -46,8 +44,15 @@ export function useOtpAnimatedField(args: ControllerArgs) {
       }
     },
     vibrate: (ms) => Vibration.vibrate(ms),
-  }), [morph, orbit, shake, result]);
+  };
+}
 
+export function useOtpAnimatedField(args: ControllerArgs) {
+  const morph = useSharedValue(0);
+  const orbit = useSharedValue(0);
+  const shake = useSharedValue(0);
+  const result = useSharedValue(0);
+  const motion = useMemo(() => createMotion(morph, orbit, shake, result), [morph, orbit, shake, result]);
   const field = useOtpController(args, motion);
   return { ...field, morph, orbit, shake, result };
 }

@@ -1,6 +1,7 @@
 import React, {
   forwardRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,13 +18,11 @@ import {
 } from 'react-native';
 import Animated, {
   cancelAnimation,
-  LinearTransition,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
-  ZoomIn,
   type SharedValue,
 } from 'react-native-reanimated';
 import {
@@ -43,7 +42,8 @@ import { resolveTheme, type OtpTheme, type ResolvedOtpTheme } from './theme';
 import { NativeOutcomeIcon } from './NativeOutcomeIcon';
 import { useOtpAnimatedField } from './useOtpAnimatedField';
 import { EXIT_MS, RESIZE_MS, useOtpSlots } from './useOtpSlots';
-import type { OtpAnimatedFieldRef, OtpStatus, OtpFieldProps } from './useOtpController';
+import { normalizeOtpDigits, type OtpAnimatedFieldRef, type OtpStatus, type OtpFieldProps } from './useOtpController';
+import { activeSlot, correctionEdit, slotSelection } from './otpEditing';
 import { alphaBlend, boxColors, withAlpha } from './colors';
 
 export type { OtpAnimatedFieldRef, OtpStatus, OtpTheme };
@@ -92,8 +92,7 @@ type BoxProps = {
   result: SharedValue<number>;
 };
 
-const resize = LinearTransition.duration(RESIZE_MS);
-const appear = ZoomIn.duration(RESIZE_MS);
+const resize = { duration: RESIZE_MS };
 
 function OtpBox({
   index,
@@ -113,18 +112,19 @@ function OtpBox({
   const showCursor = focusedSlot && !digit && status === 'idle';
   const cursor = useSharedValue(1);
   const pop = useSharedValue(digit ? 1 : 0.6);
-  const presence = useSharedValue(1);
+  const animateLayout = dynamicLength && !reducedMotion;
+  const presence = useSharedValue(animateLayout ? 0 : 1);
 
   useEffect(() => {
     if (!onExit) {
-      presence.value = 1;
+      presence.value = animateLayout ? withTiming(1, resize) : 1;
       return;
     }
     presence.value = withTiming(0, { duration: EXIT_MS }, finished => {
       if (finished) runOnJS(onExit)();
     });
     return () => cancelAnimation(presence);
-  }, [onExit, presence]);
+  }, [animateLayout, onExit, presence]);
 
   useEffect(() => {
     if (!showCursor) {
@@ -158,6 +158,14 @@ function OtpBox({
   }));
 
   const origin = dynamicLength ? rowOrigin(geometry, index) : { x: 0, y: 0 };
+  // Retarget the actual bounds during rapid wraps. A layout transition can be
+  // interrupted between rows and leave the visual box away from its tap target.
+  const bounds = useAnimatedStyle(() => ({
+    left: animateLayout ? withTiming(origin.x, resize) : origin.x,
+    top: animateLayout ? withTiming(origin.y, resize) : origin.y,
+    width: animateLayout ? withTiming(geometry.boxSize, resize) : geometry.boxSize,
+    height: animateLayout ? withTiming(geometry.boxSize, resize) : geometry.boxSize,
+  }));
   const animatedStyle = useAnimatedStyle(() => {
     const { x, y, scale, opacity } = boxTransform(
       geometry, index, morph.value, orbit.value, shake.value, result.value,
@@ -172,18 +180,15 @@ function OtpBox({
   }, [geometry, index, origin.x, origin.y]);
 
   const radius = theme.borderRadius * (geometry.fit || 1);
-  const { borderColor, boxShadow } = boxColors(theme, status, dynamicLength ? focusedSlot : showCursor);
+  const { borderColor, boxShadow } = boxColors(theme, status, focusedSlot);
 
-  const box = (
+  return (
     <Animated.View
       pointerEvents="none"
       style={[
-        dynamicLength ? StyleSheet.absoluteFill : styles.box,
-        {
-          width: dynamicLength ? undefined : geometry.boxSize,
-          height: dynamicLength ? undefined : geometry.boxSize,
-          boxShadow,
-        },
+        styles.box,
+        bounds,
+        { boxShadow },
         animatedStyle,
       ]}
     >
@@ -221,22 +226,6 @@ function OtpBox({
           />
         ) : null}
       </View>
-    </Animated.View>
-  );
-  if (!dynamicLength) return box;
-
-  // The layout transition owns the row position. The inner view is free to orbit and shake.
-  return (
-    <Animated.View
-      pointerEvents="none"
-      entering={reducedMotion ? undefined : appear}
-      layout={reducedMotion ? undefined : resize}
-      style={{
-        position: 'absolute', left: origin.x, top: origin.y,
-        width: geometry.boxSize, height: geometry.boxSize,
-      }}
-    >
-      {box}
     </Animated.View>
   );
 }
@@ -464,7 +453,6 @@ function OtpAnimatedFieldInner(
   const [maxWidth, setMaxWidth] = useState(360);
   const [reducedMotion, setReducedMotion] = useState(false);
   const input = useRef<TextInput>(null);
-  const [caret, setCaret] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -482,6 +470,13 @@ function OtpAnimatedFieldInner(
   }, []);
 
   const field = useOtpAnimatedField({ ...props, enabled, theme, reducedMotion, ref });
+  const { recovery, inputEditable, digits, selection, setSelection } = field;
+  const correcting = !!recovery;
+
+  useLayoutEffect(() => {
+    if (!recovery || !inputEditable) return;
+    input.current?.focus();
+  }, [recovery, inputEditable]);
 
   useEffect(() => {
     if (field.announcement) AccessibilityInfo.announceForAccessibility(field.announcement);
@@ -493,14 +488,30 @@ function OtpAnimatedFieldInner(
     return dynamicLength ? { ...g, width: maxWidth } : g;
   }, [dynamicLength, field.boxCount, maxWidth, theme]);
   const slots = useOtpSlots(geometry, dynamicLength && !reducedMotion && field.status === 'idle');
+  const size = useAnimatedStyle(() => ({
+    height: dynamicLength && !reducedMotion ? withTiming(geometry.height, resize) : geometry.height,
+  }));
 
   const onLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
     if (w > 0 && Math.abs(w - maxWidth) > 0.5) setMaxWidth(w);
   };
 
-  const position = dynamicLength ? Math.min(caret, field.digits.length) : field.digits.length;
-  const focusIndex = Math.min(position, field.boxCount - 1);
+  function onCorrection(text: string) {
+    // TextInput reports the entire edited value, including the old text around a paste.
+    const { start, end } = selection;
+    const suffix = digits.slice(end);
+    const limit = text.length - suffix.length;
+    if (limit > start && text.startsWith(digits.slice(0, start)) && text.endsWith(suffix)) {
+      const inserted = normalizeOtpDigits(text.slice(start, limit));
+      const edit = correctionEdit(digits, selection, inserted, field.maxLength, dynamicLength);
+      setSelection({ start: edit.position, end: edit.position });
+      field.onChangeText(edit.value, inserted.length === 1 && edit.value.length === digits.length);
+    } else {
+      // Deletion, cut, or an autofill provider replacing the entire value.
+      field.onChangeText(text);
+    }
+  }
 
   return (
     <View
@@ -509,13 +520,11 @@ function OtpAnimatedFieldInner(
       onLayout={onLayout}
     >
       <Animated.View
-        layout={dynamicLength && !reducedMotion ? resize : undefined}
-        style={{
+        style={[size, {
           width: geometry.width,
-          height: geometry.height,
           direction: 'ltr',
           overflow: 'visible',
-        }}
+        }]}
       >
         {(!dynamicLength || field.status !== 'idle') && (
           <OrbitRings
@@ -535,7 +544,8 @@ function OtpAnimatedFieldInner(
             onExit={onExit}
             theme={theme}
             status={field.status}
-            focusedSlot={field.focused && focusIndex === i && (!dynamicLength || field.inputEditable)}
+            focusedSlot={field.focused && inputEditable && (dynamicLength || correcting
+              ? activeSlot(i, selection, digits.length, field.boxCount) : i === digits.length)}
             dynamicLength={dynamicLength}
             reducedMotion={reducedMotion}
             morph={field.morph}
@@ -549,6 +559,7 @@ function OtpAnimatedFieldInner(
             kind={field.status}
             geometry={geometry}
             result={field.result}
+            morph={field.morph}
             color={field.status === 'warning' ? theme.warningColor : theme.connectionErrorColor}
           />
         ) : field.status === 'success' ? (
@@ -557,17 +568,19 @@ function OtpAnimatedFieldInner(
         <TextInput
           ref={input}
           value={field.digits}
-          onChangeText={field.onChangeText}
-          onSelectionChange={dynamicLength ? e => setCaret(e.nativeEvent.selection.start) : undefined}
-          onPress={dynamicLength ? e => {
-            if (!field.inputEditable) return;
+          onChangeText={correcting ? onCorrection : field.onChangeText}
+          selection={correcting ? selection : undefined}
+          onSelectionChange={dynamicLength || correcting ? e => setSelection(e.nativeEvent.selection) : undefined}
+          onPress={dynamicLength || correcting ? e => {
+            if (!inputEditable) return;
             const { locationX, locationY } = e.nativeEvent;
             const slot = slotAt(geometry, locationX - geometry.width / 2, locationY - geometry.height / 2);
-            const position = Math.min(slot, field.digits.length);
-            input.current?.setSelection(position, position);
+            const range = slotSelection(slot, digits.length, correcting);
+            setSelection(range);
+            input.current?.setSelection(range.start, range.end);
           } : undefined}
-          returnKeyType={dynamicLength ? 'done' : undefined}
-          onSubmitEditing={dynamicLength ? field.verify : undefined}
+          returnKeyType={dynamicLength || correcting ? 'done' : undefined}
+          onSubmitEditing={dynamicLength || correcting ? field.verify : undefined}
           onFocus={() => field.setFocused(true)}
           onBlur={() => field.setFocused(false)}
           editable={field.inputEditable}
@@ -578,7 +591,7 @@ function OtpAnimatedFieldInner(
           textContentType="oneTimeCode"
           autoComplete="sms-otp"
           importantForAutofill="yes"
-          style={dynamicLength ? [styles.hiddenInput, styles.pin] : styles.hiddenInput}
+          style={dynamicLength || correcting ? [styles.hiddenInput, styles.pin] : styles.hiddenInput}
           accessibilityLabel={dynamicLength ? 'PIN' : 'One-time code'}
           accessibilityState={{ busy: field.status === 'verifying', disabled: !enabled }}
           accessibilityHint={field.announcement || undefined}

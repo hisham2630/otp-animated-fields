@@ -38,15 +38,17 @@ function Segment({ segment, unit, color, result }: {
   );
 }
 
-export function NativeOutcomeIcon({ geometry, color, kind, result }: {
+export function NativeOutcomeIcon({ geometry, color, kind, result, morph }: {
   geometry: OtpGeometry;
   color: string;
   kind: IconKind;
   result: SharedValue<number>;
+  morph: SharedValue<number>;
 }) {
   const radius = innerRingRadius(geometry) * 0.7;
   const scale = useAnimatedStyle(() => ({
-    transform: [{ scale: iconFrame(kind, result.value).scale }],
+    opacity: morph.value,
+    transform: [{ scale: iconFrame(kind, result.value).scale * morph.value }],
   }));
   const glow = useAnimatedStyle(() => ({ opacity: iconFrame(kind, result.value).glow }));
   return (

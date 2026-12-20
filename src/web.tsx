@@ -9,9 +9,10 @@ import { iconFrame, iconStrokes, strokeProgress, type IconKind } from './outcome
 import { normalizeOtpDigits, useOtpController, type OtpAnimatedFieldRef, type OtpFieldProps } from './useOtpController';
 import { useWebMotion } from './useWebMotion';
 import { EXIT_MS, RESIZE_MS, useOtpSlots } from './useOtpSlots';
+import { activeSlot, correctionEdit, slotSelection } from './otpEditing';
 
 export { otpThemeLight, otpThemeDark, type OtpTheme } from './theme';
-export type { OtpAnimatedFieldRef, OtpInputRejection, OtpStatus, OtpVerifyResult } from './useOtpController';
+export type { OtpAnimatedFieldRef, OtpInputRejection, OtpPreservableOutcome, OtpStatus, OtpVerifyResult } from './useOtpController';
 
 export type OtpAnimatedFieldProps = OtpFieldProps & {
   className?: string;
@@ -90,15 +91,16 @@ function svgStrokes(kind: IconKind) {
 
 const paths = { warning: svgStrokes('warning'), 'connection-error': svgStrokes('connection-error') };
 
-function OutcomeIcon({ kind, color, radius, time }: {
+function OutcomeIcon({ kind, color, radius, time, morph }: {
   kind: IconKind;
   color: string;
   radius: number;
   time: number;
+  morph: number;
 }) {
   const { scale, glow } = iconFrame(kind, time);
   return (
-    <div style={{ ...circle(radius), transform: `scale(${scale})` }}>
+    <div style={{ ...circle(radius), opacity: morph, transform: `scale(${scale * morph})` }}>
       <div style={{
         ...circle(radius * 1.5), opacity: glow,
         background: `radial-gradient(${withAlpha(color, 0.3)}, transparent 72%)`,
@@ -125,12 +127,20 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
     const reducedMotion = useReducedMotion();
     const { frame, motion } = useWebMotion();
     const field = useOtpController({ ...props, theme, reducedMotion, ref }, motion);
-    const { digits, status, inputEditable, boxCount } = field;
-    const [caret, setCaret] = useState(0);
+    const { digits, status, inputEditable, boxCount, recovery, selection, setSelection } = field;
+    const correcting = !!recovery;
     const inputRef = useRef<HTMLInputElement>(null);
     const [edit, setEdit] = useState<{ position: number } | null>(null);
     const container = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(360);
+
+    useLayoutEffect(() => {
+      const input = inputRef.current;
+      if (!recovery || !inputEditable || !input) return;
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    }, [recovery, inputEditable]);
 
     // A controlled rewrite (normalization or paste) otherwise moves the caret to the end.
     useLayoutEffect(() => {
@@ -139,9 +149,9 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
 
     function applyEdit(value: string, position: number) {
       const nextCaret = normalizeOtpDigits(value.slice(0, position)).length;
-      setCaret(nextCaret);
+      setSelection({ start: nextCaret, end: nextCaret });
       setEdit({ position: nextCaret });
-      field.onChangeText(value);
+      field.onChangeText(value, correcting && normalizeOtpDigits(value).length === digits.length);
     }
 
     useEffect(() => {
@@ -191,7 +201,7 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               const { x, y, scale, opacity } = boxTransform(layout, index, morph, orbit, shake, result);
               const origin = dynamicLength ? rowOrigin(layout, index) : { x: 0, y: 0 };
               const digit = digits[index];
-              const active = field.focused && inputEditable && Math.min(caret, digits.length, boxCount - 1) === index;
+              const active = field.focused && inputEditable && activeSlot(index, selection, digits.length, boxCount);
               const { borderColor, boxShadow } = boxColors(theme, status, active);
               return (
                 <Box key={index} animate={animateLayout} onExit={onExit} style={{
@@ -220,7 +230,7 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
               );
             })}
             {(status === 'warning' || status === 'connection-error') && (
-              <OutcomeIcon kind={status} radius={inner * 0.7} time={result}
+              <OutcomeIcon kind={status} radius={inner * 0.7} time={result} morph={morph}
                 color={status === 'warning' ? theme.warningColor : theme.connectionErrorColor} />
             )}
             {status === 'success' && result > 0 && (
@@ -257,40 +267,54 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             onFocus={() => field.setFocused(true)}
             onBlur={() => field.setFocused(false)}
             onClick={event => {
-              if ((!dynamicLength && g.columns === boxCount) || !inputEditable || event.detail !== 1) return;
+              if ((!correcting && !dynamicLength && g.columns === boxCount) || !inputEditable || event.detail !== 1 || event.shiftKey) return;
               const input = event.currentTarget;
-              if (dynamicLength && input.selectionStart !== input.selectionEnd) return;
+              if ((dynamicLength || correcting) && input.selectionStart !== input.selectionEnd) return;
               const rect = input.getBoundingClientRect();
               const dx = ((event.clientX - rect.left) / rect.width - 0.5) * rowWidth(g);
               const index = slotAt(g, dx, event.clientY - rect.top - rect.height / 2);
-              const position = Math.min(index, digits.length);
-              input.setSelectionRange(position, position);
-              setCaret(position);
+              const range = slotSelection(index, digits.length, correcting);
+              input.setSelectionRange(range.start, range.end);
+              setSelection(range);
             }}
             onKeyDown={(event) => {
-              if (!field.autoVerify && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if ((!field.autoVerify || correcting) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (!event.repeat) void field.verify();
               }
             }}
-            onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? digits.length)}
+            onSelect={({ currentTarget: input }) => setSelection({
+              start: input.selectionStart ?? digits.length, end: input.selectionEnd ?? digits.length,
+            })}
             onChange={(event) => {
               const input = event.currentTarget;
-              if (dynamicLength && /\D/.test(input.value)) {
-                applyEdit(input.value, input.selectionStart ?? input.value.length);
+              const position = input.selectionStart ?? input.value.length;
+              if (correcting && digits.length === boxCount && input.value.length === digits.length + 1 &&
+                position < input.value.length && normalizeOtpDigits(input.value[position - 1] ?? '')) {
+                applyEdit(input.value.slice(0, position) + input.value.slice(position + 1), position);
                 return;
               }
-              setCaret(input.selectionStart ?? input.value.length);
+              if (correcting || (dynamicLength && /\D/.test(input.value))) {
+                applyEdit(input.value, position);
+                return;
+              }
+              setSelection({ start: position, end: position });
               field.onChangeText(input.value);
             }}
             onPaste={(event) => {
               const code = normalizeOtpDigits(event.clipboardData.getData('text'));
-              if (dynamicLength) {
+              if (dynamicLength || correcting) {
                 event.preventDefault();
                 if (!inputEditable || !code) return;
                 const { selectionStart, selectionEnd } = event.currentTarget;
                 const start = selectionStart ?? digits.length;
-                applyEdit(digits.slice(0, start) + code + digits.slice(selectionEnd ?? start), start + code.length);
+                const end = selectionEnd ?? start;
+                if (correcting) {
+                  const edit = correctionEdit(digits, { start, end }, code, field.maxLength, dynamicLength);
+                  applyEdit(edit.value, edit.position);
+                } else {
+                  applyEdit(digits.slice(0, start) + code + digits.slice(end), start + code.length);
+                }
               } else if (code.length >= boxCount) {
                 event.preventDefault();
                 field.onChangeText(code);

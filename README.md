@@ -2,7 +2,7 @@
 
 Animated one-time code input for React web and React Native. The digits orbit during verification, then show a check mark, shake on invalid input, or turn into a warning or connection error icon.
 
-**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Select a sample, type it, or paste it into the field. See [variable-length prepaid PINs](#variable-length-prepaid-pins) for the new dynamic mode.
+**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Select a sample, type it, or paste it into the field. Try [keeping a PIN for correction](#keep-a-pin-for-correction) with fixed or [variable-length PINs](#variable-length-prepaid-pins).
 
 <table>
   <tr>
@@ -186,7 +186,7 @@ Supply `onVerify(code: string): Promise<OtpVerifyResult>`. The examples below us
 | `222222` | `'warning'` | An amber triangle draws itself and pulses once. | `onWarning()` |
 | `333333` | `'connection-error'` | Wi-Fi arcs and a slash appear with two soft pulses. | `onConnectionError()` |
 
-Success, warning, and connection error stay visible and lock the field until `ref.current?.reset()`. The component never retries verification. To distinguish a connectivity issue from an invalid code, catch the relevant error in your verifier and explicitly return `'connection-error'`. Unhandled rejections still trigger `onFailed()`.
+By default, success, warning, and connection error stay visible and lock the field until `ref.current?.reset()`. To distinguish a connectivity issue from an invalid code, catch the relevant error in your verifier and explicitly return `'connection-error'`. Unhandled rejections still trigger `onFailed()`.
 
 The demo uses this local verifier. Replace it with your application's verification request.
 
@@ -198,6 +198,32 @@ async function checkCode(code: string): Promise<OtpVerifyResult> {
   return 'error';
 }
 ```
+
+### Keep a PIN for correction
+
+On React web and React Native, pass the outcomes that should return to editing. Omitting `preserveCodeOn` or passing `[]` keeps the defaults above. Both entry points export the `OtpPreservableOutcome` type and accept a readonly array.
+
+```tsx
+<OtpAnimatedField
+  ref={field}
+  preserveCodeOn={['error', 'warning', 'connection-error']}
+  onVerify={checkCode}
+/>
+```
+
+- **Error** includes `false` and rejected promises. The boxes return and finish shaking with the digits intact. Short submissions and oversized edits keep their existing validation behavior.
+- **Warning and connection error** finish drawing and pulsing before the digits expand back into their boxes. The field stays locked during the animation. Reduced motion skips the movement.
+- **Success** always shows the check mark and stays locked. Call `field.current?.reset()` to clear everything, including any pending return or submission.
+
+For a preserved result, `onStatusChanged` reports `verifying`, the outcome, then `idle`. The matching result callback fires once after the return. Restoring the existing value does not emit `onCodeChange`. The enabled input regains focus with the caret at the end. Tap or click a digit to select it, type to replace it, or use the keyboard to move, select and delete. Digits stay left to right in RTL layouts. In dynamic mode the trailing empty box returns when there is room.
+
+Paste a full fixed-length code to replace the current PIN. During dynamic correction, a multi-digit paste replaces the PIN unless you selected a range of multiple digits to edit. Use Select All to replace the entire value with a single digit. Arabic-Indic, Persian and Western digits work together and leading zeros are kept.
+
+Restoring, refocusing or re-entering the same PIN never automatically resubmits it. A **different** complete fixed-length code follows `autoVerify`. Use `ref.current?.verify()`, Enter or the keyboard's Done action to explicitly retry. Dynamic mode always requires submission. For operations such as prepaid card activation, disable automatic verification and use `enabled={false}` while your app checks an uncertain transaction's status. Only allow another submission after resolving that status.
+
+The field keeps digits in component memory only. It writes no PINs to storage or logs. Treat the code passed to your callbacks as sensitive.
+
+In the demo, turn on **Error** under **Keep PIN after**, then choose the Error sample. Select any digit after the shake. The Warning and Connection Error switches work independently.
 
 ## React web
 
@@ -304,7 +330,7 @@ Both entry points export `otpThemeLight` (default) and `otpThemeDark`. Older the
 />
 ```
 
-The durations control the icon transitions after verification. The icons remain visible after those durations elapse.
+The durations control the icon transitions after verification. Preserved outcomes use `morphDurationMs` for the return to the boxes. Other icons remain visible.
 
 ## Development
 
@@ -318,6 +344,8 @@ npm run test:web
 npm run build
 npm run build:demo
 ```
+
+`npm test` runs the geometry checks and React Native component tests. Run `npm run test:native` to run only the native tests, which simulate the native host views and Reanimated timing. The web tests run in a real browser.
 
 Run `npm run screenshots` to refresh the light and dark previews from the React web component. To use an existing Chrome installation, set `PLAYWRIGHT_CHANNEL=chrome` for the web tests or screenshots.
 

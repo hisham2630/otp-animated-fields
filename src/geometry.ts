@@ -222,6 +222,8 @@ export function boxTransform(
   'worklet';
   const t = travel(morph, index, geometry.length);
   const conv = convergence(result);
+  // After a complete icon, reverse travel from the center directly to each slot.
+  const collapsed = conv * t;
   const shakeX = shakeOffset(shake) * geometry.boxSize * 0.16;
   const onOrbit = orbitCenter(geometry, index, orbit, 1 - conv);
   const inRow = rowCenter(geometry, index);
@@ -229,7 +231,7 @@ export function boxTransform(
   return {
     x: inRow.x + shakeX + (onOrbit.x - inRow.x) * t - half,
     y: inRow.y + (onOrbit.y - inRow.y) * t - half,
-    scale: (1 + (geometry.orbitBoxScale - 1) * t) * (1 - 0.7 * conv),
-    opacity: 1 - conv,
+    scale: (1 + (geometry.orbitBoxScale - 1) * t) * (1 - 0.7 * collapsed),
+    opacity: 1 - collapsed,
   };
 }
