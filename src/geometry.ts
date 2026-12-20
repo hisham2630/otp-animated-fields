@@ -112,6 +112,21 @@ export function rowCenter(g: OtpGeometry, index: number): Point {
   };
 }
 
+/** Position in the row before the independent orbit and shake transforms. */
+export function rowOrigin(g: OtpGeometry, index: number): Point {
+  'worklet';
+  const p = rowCenter(g, index);
+  return { x: p.x - g.boxSize / 2, y: p.y - g.boxSize / 2 };
+}
+
+/** Map a press relative to the field center to the nearest slot in its row. */
+export function slotAt(g: OtpGeometry, dx: number, dy: number): number {
+  const start = g.columns < g.length && dy >= 0 ? g.columns : 0;
+  const count = start ? g.length - start : g.columns;
+  const column = Math.floor(count / 2 + dx / (g.boxSize + g.gap));
+  return start + Math.max(0, Math.min(count - 1, column));
+}
+
 /**
  * Base angle on the orbit before rotation.
  * First and last boxes wrap over the top so digits read clockwise.

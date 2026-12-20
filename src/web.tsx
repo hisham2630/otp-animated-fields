@@ -1,13 +1,14 @@
-import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { alphaBlend, boxColors, withAlpha } from './colors';
 import {
   boxTransform, clamp01, digitSize, easeOutBack, innerRingRadius, outerRingRadius,
-  resolveGeometry, ringFade, rowHeight, rowWidth,
+  resolveGeometry, ringFade, rowHeight, rowOrigin, rowWidth, slotAt,
 } from './geometry';
 import { resolveTheme } from './theme';
 import { iconFrame, iconStrokes, strokeProgress, type IconKind } from './outcomeIcon';
 import { normalizeOtpDigits, useOtpController, type OtpAnimatedFieldRef, type OtpFieldProps } from './useOtpController';
 import { useWebMotion } from './useWebMotion';
+import { EXIT_MS, RESIZE_MS, useOtpSlots } from './useOtpSlots';
 
 export { otpThemeLight, otpThemeDark, type OtpTheme } from './theme';
 export type { OtpAnimatedFieldRef, OtpInputRejection, OtpStatus, OtpVerifyResult } from './useOtpController';
@@ -43,6 +44,33 @@ function blink(node: HTMLSpanElement | null) {
 function pop(node: HTMLSpanElement | null) {
   node?.animate?.([{ transform: 'scale(0.6)' }, { transform: 'scale(1)' }], 180);
 }
+
+function Box({ animate, onExit, style, children }: {
+  animate: boolean;
+  onExit?: () => void;
+  style: CSSProperties;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!animate) return;
+    const node = ref.current!;
+    if (!node.animate) {
+      onExit?.();
+      return;
+    }
+    const animation = node.animate([{ scale: '0.6', opacity: 0 }, { scale: '1', opacity: 1 }], {
+      duration: onExit ? EXIT_MS : RESIZE_MS, direction: onExit ? 'reverse' : 'normal',
+      easing: 'ease-out', fill: onExit ? 'forwards' : 'none',
+    });
+    if (onExit) animation.onfinish = onExit;
+    return () => animation.cancel();
+  }, [animate, onExit]);
+  return <div ref={ref} style={style}>{children}</div>;
+}
+
+const resize = ['left', 'top', 'width', 'height', 'border-radius', 'font-size']
+  .map(property => `${property} ${RESIZE_MS}ms ease-out`).join(', ');
 
 function circle(radius: number): CSSProperties {
   return {
@@ -92,15 +120,29 @@ function OutcomeIcon({ kind, color, radius, time }: {
 
 export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedFieldProps>(
   function OtpAnimatedField(props, ref) {
-    const { length = 6, enabled = true } = props;
+    const { dynamicLength = false, enabled = true } = props;
     const theme = useMemo(() => resolveTheme(props.theme), [props.theme]);
     const reducedMotion = useReducedMotion();
     const { frame, motion } = useWebMotion();
-    const field = useOtpController({ ...props, length, theme, reducedMotion, ref }, motion);
-    const { digits, status, inputEditable } = field;
+    const field = useOtpController({ ...props, theme, reducedMotion, ref }, motion);
+    const { digits, status, inputEditable, boxCount } = field;
     const [caret, setCaret] = useState(0);
+    const inputRef = useRef<HTMLInputElement>(null);
+    const [edit, setEdit] = useState<{ position: number } | null>(null);
     const container = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(360);
+
+    // A controlled rewrite (normalization or paste) otherwise moves the caret to the end.
+    useLayoutEffect(() => {
+      if (edit) inputRef.current?.setSelectionRange(edit.position, edit.position);
+    }, [edit]);
+
+    function applyEdit(value: string, position: number) {
+      const nextCaret = normalizeOtpDigits(value.slice(0, position)).length;
+      setCaret(nextCaret);
+      setEdit({ position: nextCaret });
+      field.onChangeText(value);
+    }
 
     useEffect(() => {
       const node = container.current!;
@@ -111,7 +153,9 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
       return () => observer.disconnect();
     }, []);
 
-    const g = useMemo(() => resolveGeometry(length, theme, width), [length, theme, width]);
+    const g = useMemo(() => resolveGeometry(boxCount, theme, width), [boxCount, theme, width]);
+    const animateLayout = dynamicLength && !reducedMotion;
+    const slots = useOtpSlots(g, animateLayout && status === 'idle');
     const { morph, orbit, shake, result } = frame;
     const { rings, scale } = ringFade(morph, result);
     const inner = innerRingRadius(g);
@@ -128,7 +172,10 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
         data-status={status}
         style={{ display: 'grid', placeItems: 'center', minWidth: 0, ...props.style }}
       >
-        <div dir="ltr" style={{ position: 'relative', width: g.width, height: g.height }}>
+        <div dir="ltr" style={{
+          position: 'relative', width: g.width, height: g.height,
+          transition: animateLayout ? `height ${RESIZE_MS}ms ease-out` : undefined,
+        }}>
           <div aria-hidden="true" style={{ pointerEvents: 'none', userSelect: 'none' }}>
             {rings > 0 && (
               <div style={{ position: 'absolute', inset: 0, opacity: rings, transform: `scale(${scale})` }}>
@@ -140,23 +187,27 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
                 }} />
               </div>
             )}
-            {Array.from({ length }, (_, index) => {
-              const { x, y, scale, opacity } = boxTransform(g, index, morph, orbit, shake, result);
+            {slots.map(({ geometry: layout, onExit }, index) => {
+              const { x, y, scale, opacity } = boxTransform(layout, index, morph, orbit, shake, result);
+              const origin = dynamicLength ? rowOrigin(layout, index) : { x: 0, y: 0 };
               const digit = digits[index];
-              const active = field.focused && inputEditable && Math.min(caret, digits.length, length - 1) === index;
+              const active = field.focused && inputEditable && Math.min(caret, digits.length, boxCount - 1) === index;
               const { borderColor, boxShadow } = boxColors(theme, status, active);
               return (
-                <div key={index} style={{
-                  position: 'absolute', top: 0, left: 0, display: 'grid', placeItems: 'center',
-                  width: side, height: side, boxSizing: 'border-box',
-                  transform: `translate(${x}px, ${y}px) scale(${scale})`, opacity,
+                <Box key={index} animate={animateLayout} onExit={onExit} style={{
+                  position: 'absolute', display: 'grid', placeItems: 'center',
+                  left: dynamicLength ? `calc(50% + ${origin.x - layout.width / 2}px)` : 0,
+                  top: dynamicLength ? `calc(50% + ${origin.y - layout.height / 2}px)` : 0,
+                  width: layout.boxSize, height: layout.boxSize, boxSizing: 'border-box',
+                  transition: animateLayout ? resize : undefined, opacity,
+                  transform: `translate(${x - origin.x}px, ${y - origin.y}px) scale(${scale})`,
                   border: `${theme.borderWidth}px solid ${borderColor}`,
-                  borderRadius: theme.borderRadius * g.fit, boxShadow,
+                  borderRadius: theme.borderRadius * layout.fit, boxShadow,
                   backgroundColor: theme.fillColor,
                   backgroundImage: status === 'verifying'
                     ? `radial-gradient(circle ${side * 1.1}px at 100% 0%, ${corner}, ${theme.fillColor} 70%)`
                     : undefined,
-                  color: theme.textColor, fontSize: digitSize(g), fontWeight: 600, lineHeight: 1,
+                  color: theme.textColor, fontSize: digitSize(layout), fontWeight: 600, lineHeight: 1,
                 }}>
                   {digit ? (
                     <span key={digit} ref={reducedMotion ? undefined : pop}>{digit}</span>
@@ -165,7 +216,7 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
                       height: side * 0.4, width: 2, borderRadius: 1, backgroundColor: theme.textColor,
                     }} />
                   )}
-                </div>
+                </Box>
               );
             })}
             {(status === 'warning' || status === 'connection-error') && (
@@ -188,8 +239,10 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)',
           }}>{field.announcement}</span>
           <input
+            ref={inputRef}
             type="text"
             inputMode="numeric"
+            enterKeyHint={dynamicLength ? 'done' : undefined}
             autoComplete="one-time-code"
             autoFocus={props.autoFocus}
             id={props.id}
@@ -204,21 +257,18 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             onFocus={() => field.setFocused(true)}
             onBlur={() => field.setFocused(false)}
             onClick={event => {
-              if (g.columns === length || !inputEditable || event.detail !== 1) return;
-              // The single autofill input covers both rows. Map a tap to its visual slot.
+              if ((!dynamicLength && g.columns === boxCount) || !inputEditable || event.detail !== 1) return;
               const input = event.currentTarget;
+              if (dynamicLength && input.selectionStart !== input.selectionEnd) return;
               const rect = input.getBoundingClientRect();
-              const second = event.clientY - rect.top >= rect.height / 2;
-              const count = second ? length - g.columns : g.columns;
-              const x = (event.clientX - rect.left) / rect.width - 0.5;
-              const col = Math.floor(count / 2 + x * rowWidth(g) / (side + g.gap));
-              const index = (second ? g.columns : 0) + Math.max(0, Math.min(count - 1, col));
+              const dx = ((event.clientX - rect.left) / rect.width - 0.5) * rowWidth(g);
+              const index = slotAt(g, dx, event.clientY - rect.top - rect.height / 2);
               const position = Math.min(index, digits.length);
               input.setSelectionRange(position, position);
               setCaret(position);
             }}
             onKeyDown={(event) => {
-              if (props.autoVerify === false && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (!field.autoVerify && event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (!event.repeat) void field.verify();
               }
@@ -226,18 +276,29 @@ export const OtpAnimatedField = forwardRef<OtpAnimatedFieldRef, OtpAnimatedField
             onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? digits.length)}
             onChange={(event) => {
               const input = event.currentTarget;
+              if (dynamicLength && /\D/.test(input.value)) {
+                applyEdit(input.value, input.selectionStart ?? input.value.length);
+                return;
+              }
               setCaret(input.selectionStart ?? input.value.length);
               field.onChangeText(input.value);
             }}
             onPaste={(event) => {
               const code = normalizeOtpDigits(event.clipboardData.getData('text'));
-              if (code.length >= length) {
+              if (dynamicLength) {
+                event.preventDefault();
+                if (!inputEditable || !code) return;
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                const start = selectionStart ?? digits.length;
+                applyEdit(digits.slice(0, start) + code + digits.slice(selectionEnd ?? start), start + code.length);
+              } else if (code.length >= boxCount) {
                 event.preventDefault();
                 field.onChangeText(code);
               }
             }}
             style={{
-              position: 'absolute', top: (g.height - rowHeight(g)) / 2, left: (g.width - rowWidth(g)) / 2,
+              position: 'absolute', top: dynamicLength ? `calc(50% - ${rowHeight(g) / 2}px)` : (g.height - rowHeight(g)) / 2,
+              left: (g.width - rowWidth(g)) / 2,
               width: rowWidth(g), height: rowHeight(g), opacity: 0, cursor: inputEditable ? 'text' : 'default',
               padding: 0, border: 0, margin: 0, font: '16px monospace',
               textIndent: `calc(${side / 2}px - 0.5ch)`,

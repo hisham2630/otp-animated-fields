@@ -1,6 +1,6 @@
 {
   "name": "otp-animated-fields",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Animated OTP input for React and React Native — boxes orbit while verification runs",
   "homepage": "https://hisham2630.github.io/otp-animated-fields/",
   "license": "MIT",

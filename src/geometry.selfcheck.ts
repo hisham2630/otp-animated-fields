@@ -3,6 +3,8 @@ import { resolveTheme, otpThemeLight, type OtpTheme } from './theme';
 import {
   resolveGeometry,
   rowCenter,
+  rowOrigin,
+  slotAt,
   orbitCenter,
   travel,
   shakeOffset,
@@ -69,10 +71,31 @@ for (const length of [9, 15, 16]) {
 }
 assert(resolveGeometry(16, theme, 1200).columns === 16, 'wide layouts keep one row');
 
+for (const width of [200, 300, 360, 482, 1200]) {
+  for (let length = 1; length <= 16; length++) {
+    const layout = resolveGeometry(length, theme, width);
+    assert(layout.width <= width + 1e-6, 'PIN fits available width');
+    for (let i = 0; i < length; i++) {
+      const { x, y } = rowCenter(layout, i);
+      const origin = rowOrigin(layout, i);
+      assert(origin.x >= -1e-6 && origin.y >= -1e-6, 'slot starts inside the field');
+      assert(origin.x + layout.boxSize <= layout.width + 1e-6, 'slot fits the field');
+      assert(slotAt(layout, x - layout.width / 2, y - layout.height / 2) === i, 'tap targets its slot');
+      const orbit = orbitCenter(layout, i, 0.25);
+      assert(Math.abs(Math.hypot(orbit.x - layout.width / 2, orbit.y - layout.height / 2) -
+        layout.orbitRadius) < 1e-6, 'submitted PIN digit stays on the orbit');
+    }
+  }
+}
+
 // A fully specified pre-extension theme is still assignable.
 const { warningColor, warningDurationMs, connectionErrorColor, connectionErrorDurationMs, ...old } = otpThemeLight;
 const legacy: OtpTheme = old;
 const defaults = resolveTheme(legacy);
+assert(defaults.warningColor === warningColor && defaults.warningDurationMs === warningDurationMs,
+  'legacy themes match the light warning defaults');
+assert(defaults.connectionErrorColor === connectionErrorColor &&
+  defaults.connectionErrorDurationMs === connectionErrorDurationMs, 'legacy themes match the light connection defaults');
 assert(defaults.warningColor === '#F59E0B' && defaults.warningDurationMs === 1000, 'warning defaults');
 assert(defaults.connectionErrorColor === '#64748B' && defaults.connectionErrorDurationMs === 1100, 'connection defaults');
 assert(resolveTheme({ warningDurationMs: 0 }).warningDurationMs === 0, 'zero durations respected');

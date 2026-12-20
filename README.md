@@ -2,7 +2,7 @@
 
 Animated one-time code input for React web and React Native. The digits orbit during verification, then show a check mark, shake on invalid input, or turn into a warning or connection error icon.
 
-**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Choose a length from 1 to 16 digits, then select a sample or type its code. Switch off **Auto verify** to try the Verify button or Enter.
+**[Try the live demo](https://hisham2630.github.io/otp-animated-fields/)** · Select a sample, type it, or paste it into the field. See [variable-length prepaid PINs](#variable-length-prepaid-pins) for the new dynamic mode.
 
 <table>
   <tr>
@@ -12,14 +12,14 @@ Animated one-time code input for React web and React Native. The digits orbit du
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/typing-dark.png">
-        <img src="./docs/screenshots/typing-light.png" alt="Three digits entered with the cursor in the fourth box" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/typing-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/typing-light.png" alt="Three digits entered with the cursor in the fourth box" width="480">
       </picture>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/verifying-dark.png">
-        <img src="./docs/screenshots/verifying-light.png" alt="Six digits orbit a dotted ring while the code is checked" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/verifying-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/verifying-light.png" alt="Six digits orbit a dotted ring while the code is checked" width="480">
       </picture>
     </td>
   </tr>
@@ -30,14 +30,14 @@ Animated one-time code input for React web and React Native. The digits orbit du
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/success-dark.png">
-        <img src="./docs/screenshots/success-light.png" alt="A green check mark replaces the digits" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/success-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/success-light.png" alt="A green check mark replaces the digits" width="480">
       </picture>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/failure-dark.png">
-        <img src="./docs/screenshots/failure-light.png" alt="The six boxes glow red as they shake before the code clears" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/failure-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/failure-light.png" alt="The six boxes glow red as they shake before the code clears" width="480">
       </picture>
     </td>
   </tr>
@@ -48,14 +48,14 @@ Animated one-time code input for React web and React Native. The digits orbit du
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/warning-dark.png">
-        <img src="./docs/screenshots/warning-light.png" alt="Amber triangle with a rounded outline and exclamation mark" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/warning-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/warning-light.png" alt="Amber triangle with a rounded outline and exclamation mark" width="480">
       </picture>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/connection-error-dark.png">
-        <img src="./docs/screenshots/connection-error-light.png" alt="Slate-blue Wi-Fi arcs crossed by a diagonal slash" width="480">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/connection-error-dark.png">
+        <img src="https://raw.githubusercontent.com/hisham2630/otp-animated-fields/56c507e0e017286068b6dc02797e5fc2fa050a70/docs/screenshots/connection-error-light.png" alt="Slate-blue Wi-Fi arcs crossed by a diagonal slash" width="480">
       </picture>
     </td>
   </tr>
@@ -65,17 +65,11 @@ Inspired by Flutter [`otp_animated_fields`](https://pub.dev/packages/otp_animate
 
 ## Install
 
-From a checkout, run `npm install` and `npm pack`. Install the resulting archive in your app.
-
 ```bash
-npm install /path/to/otp-animated-fields-1.0.0.tgz
+npm install otp-animated-fields
 ```
 
-You can also install a revision that includes web support directly from GitHub. npm runs the web build during preparation.
-
-```bash
-npm install github:hisham2630/otp-animated-fields
-```
+For React web, import from `otp-animated-fields/web`. For React Native, import from `otp-animated-fields`.
 
 ## Code length
 
@@ -87,11 +81,79 @@ Both platforms convert Arabic-Indic and Persian digits to Western digits before 
 <OtpAnimatedField length={16} onVerify={checkCode} />
 ```
 
+### Variable-length prepaid PINs
+
+Set `dynamicLength` when the number of digits is unknown. The field starts with one empty box. Each digit adds a new trailing box until you reach the maximum. Backspace removes unused boxes. The boxes stay centered and wrap on narrow screens, with digits ordered left to right even in RTL layouts.
+
+| Prop | Default | Behavior |
+| --- | --- | --- |
+| `dynamicLength` | `false` | Enables variable length. The fixed `length` prop is ignored while enabled. |
+| `minLength` | `1` | Fewest digits eligible for verification in dynamic mode. |
+| `maxLength` | `16` | Most digits accepted in dynamic mode. |
+
+Both limits must be positive integers with `minLength <= maxLength`. Changing the mode or active limits clears the field and discards pending results. Editing the PIN or resizing its container keeps the same input.
+
+Dynamic mode always waits for **Verify**, **Enter**, or the mobile keyboard's **Done** action, even if `autoVerify` is true or the PIN reaches the maximum. Connect your Verify button to `ref.current?.verify()`. A short PIN stays editable after error feedback. During verification only the entered digits orbit, and repeated submissions are ignored. Use `ref.current?.reset()` to return to one empty box.
+
+In the [local demo](#development), enable **Dynamic Length** with the default limits and paste `٠۰48-۲۹16`. The field displays `00482916`. Delete the last digit, type it again, then choose **Verify** for success. The other three samples demonstrate error, warning and connection error. Adjust **Min** and **Max** to try a different range.
+
+#### React web
+
+```tsx
+import { useRef } from 'react';
+import { OtpAnimatedField, type OtpAnimatedFieldRef, type OtpVerifyResult } from 'otp-animated-fields/web';
+
+function PrepaidPin({ handleVerify }: { handleVerify: (pin: string) => Promise<OtpVerifyResult> }) {
+  const field = useRef<OtpAnimatedFieldRef>(null);
+  return (
+    <>
+      <OtpAnimatedField
+        ref={field}
+        dynamicLength
+        minLength={1}
+        maxLength={16}
+        autoVerify={false}
+        aria-label="Prepaid card PIN"
+        onVerify={handleVerify}
+      />
+      <button type="button" onClick={() => field.current?.verify()}>Verify</button>
+      <button type="button" onClick={() => field.current?.reset()}>Reset</button>
+    </>
+  );
+}
+```
+
+#### React Native
+
+```tsx
+import { useRef } from 'react';
+import { Button } from 'react-native';
+import { OtpAnimatedField, type OtpAnimatedFieldRef, type OtpVerifyResult } from 'otp-animated-fields';
+
+function PrepaidPin({ handleVerify }: { handleVerify: (pin: string) => Promise<OtpVerifyResult> }) {
+  const field = useRef<OtpAnimatedFieldRef>(null);
+  return (
+    <>
+      <OtpAnimatedField
+        ref={field}
+        dynamicLength
+        minLength={1}
+        maxLength={16}
+        autoVerify={false}
+        onVerify={handleVerify}
+      />
+      <Button title="Verify" onPress={() => field.current?.verify()} />
+      <Button title="Reset" onPress={() => field.current?.reset()} />
+    </>
+  );
+}
+```
+
 ### Oversized PINs and codes
 
 Both platforms count digits after converting numeral systems and removing separators such as spaces and hyphens. For a six-digit field, `٠١٢-٣٤٥` becomes `012345`. Pasting `1234-5678` rejects all eight digits, clears any previous code, and shakes the empty boxes in red. The field then becomes editable again. Reduced motion skips the shake.
 
-Rejection calls `onCodeChange('')` and the optional `onInputRejected` callback. It never calls `onVerify` or `onFailed`. The rejection object contains only the reason and the two lengths. Both package entry points export its type, `OtpInputRejection`. Use those counts to display a message in your application's language.
+Rejection calls `onCodeChange('')` and the optional `onInputRejected` callback. It never calls `onVerify` or `onFailed`. The rejection object contains only the reason and the two lengths. In dynamic mode, `expectedLength` is the maximum and `actualLength` counts all digits in the attempted edit. Pasting replaces the current selection or inserts at the caret. An edit that exceeds the maximum clears the entire PIN. Both package entry points export the `OtpInputRejection` type.
 
 ```tsx
 <OtpAnimatedField
@@ -197,7 +259,7 @@ import { OtpAnimatedField, otpThemeLight } from 'otp-animated-fields';
 
 ## Manual verification
 
-By default, `autoVerify` is `true`. When a single keystroke completes the code, the field waits 300 ms for another edit before submitting. This lets it reject a longer sequence typed in one burst. A pause at the configured length can still trigger verification. For prepaid cards or other codes that need confirmation, use `autoVerify={false}` so the user can review every digit before submitting.
+In fixed-length mode, `autoVerify` defaults to `true`. When a single keystroke completes the code, the field waits 300 ms for another edit before submitting. This lets it reject a longer sequence typed in one burst. A pause at the configured length can still trigger verification. For fixed-length codes that need confirmation, use `autoVerify={false}` so the user can review every digit before submitting.
 
 In manual mode, call `ref.current?.verify()` or press Enter in the web field. Repeated submissions are ignored while verification or its animation is running.
 

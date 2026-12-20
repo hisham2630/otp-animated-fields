@@ -36,7 +36,14 @@ export type OtpAnimatedFieldRef = {
 };
 
 export type OtpFieldProps = {
+  /** Fixed code length, ignored in dynamic mode. Defaults to 6. */
   length?: number;
+  /** Grow with the PIN and verify only on explicit submission. Defaults to false. */
+  dynamicLength?: boolean;
+  /** Minimum number of digits to submit in dynamic mode. Defaults to 1. */
+  minLength?: number;
+  /** Maximum number of digits in dynamic mode. Defaults to 16. */
+  maxLength?: number;
   autoFocus?: boolean;
   autoVerify?: boolean;
   enabled?: boolean;
@@ -54,7 +61,6 @@ export type OtpFieldProps = {
 };
 
 export type ControllerArgs = OtpFieldProps & {
-  length: number;
   theme: ResolvedOtpTheme;
   reducedMotion: boolean;
   ref?: Ref<OtpAnimatedFieldRef>;
@@ -69,6 +75,14 @@ export type OtpMotion = {
 };
 
 export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
+  const { dynamicLength = false, length = 6 } = args;
+  const minLength = dynamicLength ? args.minLength ?? 1 : length;
+  const maxLength = dynamicLength ? args.maxLength ?? 16 : length;
+  if (dynamicLength && (!Number.isSafeInteger(minLength) || !Number.isSafeInteger(maxLength) ||
+    minLength < 1 || maxLength < minLength)) {
+    throw new RangeError('Dynamic length requires positive integers with minLength <= maxLength');
+  }
+  const autoVerify = !dynamicLength && args.autoVerify !== false;
   const [digits, setDigits] = useState('');
   const [status, setStatus] = useState<OtpStatus>('idle');
   const [announcement, setAnnouncement] = useState('');
@@ -78,8 +92,9 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   const sequence = useRef(0);
   const pendingInput = useRef<{ timer: ReturnType<typeof setTimeout>; overflow?: number } | null>(null);
   const cancelHold = useRef<(() => void) | null>(null);
-  const latest = useRef(args);
-  latest.current = args;
+  const config = { ...args, dynamicLength, minLength, maxLength, autoVerify };
+  const latest = useRef(config);
+  latest.current = config;
 
   const changeStatus = useCallback((next: OtpStatus, message = announcements[next]) => {
     statusRef.current = next;
@@ -113,19 +128,20 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     changeStatus('idle');
   }, [cancel, changeDigits, changeStatus]);
 
-  // A code entered for the previous length must never complete the new challenge.
-  const previousLength = useRef(args.length);
+  // Only a change of challenge invalidates a request. The display can resize on every edit.
+  const previous = useRef({ dynamicLength, minLength, maxLength });
   useLayoutEffect(() => {
-    if (previousLength.current === args.length) return;
-    previousLength.current = args.length;
+    const prev = previous.current;
+    if (prev.dynamicLength === dynamicLength && prev.minLength === minLength && prev.maxLength === maxLength) return;
+    previous.current = { dynamicLength, minLength, maxLength };
     reset();
-  }, [args.length, reset]);
+  }, [dynamicLength, minLength, maxLength, reset]);
 
   const playError = useCallback(async (seq: number, cause: 'failed' | 'incomplete' | OtpInputRejection) => {
-    const { theme, reducedMotion, hapticFeedback, onInputRejected } = latest.current;
+    const { theme, reducedMotion, hapticFeedback, onInputRejected, dynamicLength } = latest.current;
     const rejection = typeof cause === 'object' ? cause : null;
     changeStatus('error', rejection
-      ? `Expected ${rejection.expectedLength} ${rejection.expectedLength === 1 ? 'digit' : 'digits'}, but received ${rejection.actualLength}.`
+      ? `Expected ${dynamicLength ? 'at most ' : ''}${rejection.expectedLength} ${rejection.expectedLength === 1 ? 'digit' : 'digits'}, but received ${rejection.actualLength}.`
       : announcements.error);
     if (seq !== sequence.current) return;
     if (rejection) onInputRejected?.(rejection);
@@ -146,11 +162,11 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   }, [motion, changeDigits, changeStatus]);
 
   const verify = useCallback(async () => {
-    const { length, enabled, theme, reducedMotion, hapticFeedback } = latest.current;
+    const { minLength, maxLength, enabled, theme, reducedMotion, hapticFeedback } = latest.current;
     if (enabled === false || statusRef.current !== 'idle' || pendingInput.current?.overflow) return;
     cancelInput();
     const code = digitsRef.current;
-    const complete = code.length === length;
+    const complete = code.length >= minLength && code.length <= maxLength;
     const seq = ++sequence.current;
     const duration = (ms: number) => reducedMotion ? 0 : ms;
 
@@ -203,7 +219,7 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
   }, [motion, playError, changeStatus, cancelInput]);
 
   const onChangeText = useCallback((text: string) => {
-    const { length, enabled } = latest.current;
+    const { maxLength, enabled } = latest.current;
     if (enabled === false || statusRef.current !== 'idle') return;
     const next = normalizeOtpDigits(text);
     const pending = pendingInput.current;
@@ -213,15 +229,15 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
       (pending !== null && next === digitsRef.current);
     cancelInput();
     // Native input can report the entire edit again before the clear reaches the UI.
-    const actualLength = overflow && next.length <= length ? overflow + next.length : next.length;
-    if (actualLength > length) {
+    const actualLength = overflow && next.length <= maxLength ? overflow + next.length : next.length;
+    if (actualLength > maxLength) {
       const seq = ++sequence.current;
       // Clear both the displayed value and the imperative verify() source immediately.
       if (!overflow) changeDigits('');
       if (seq !== sequence.current) return;
       const reject = () => {
         pendingInput.current = null;
-        void playError(seq, { type: 'too-long', expectedLength: length, actualLength });
+        void playError(seq, { type: 'too-long', expectedLength: maxLength, actualLength });
       };
       if (typing) {
         // Count the rest of a typing burst without retaining the rejected PIN.
@@ -233,11 +249,11 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
     }
     setAnnouncement('');
     changeDigits(next);
-    if (latest.current.autoVerify !== false && next.length === length && next === digitsRef.current) {
+    if (latest.current.autoVerify && next.length === maxLength && next === digitsRef.current) {
       if (typing) {
         const timer = setTimeout(() => {
           pendingInput.current = null;
-          if (latest.current.autoVerify !== false) void verify();
+          if (latest.current.autoVerify) void verify();
         }, TYPING_PAUSE_MS);
         pendingInput.current = { timer };
       } else {
@@ -250,8 +266,13 @@ export function useOtpController(args: ControllerArgs, motion: OtpMotion) {
 
   useEffect(() => cancel, [cancel]);
 
+  // Keep an incomplete edit intact during feedback. Only submitted digits orbit and return.
+  const submitted = status !== 'idle' && digits.length >= minLength;
+  const boxCount = dynamicLength
+    ? Math.min(maxLength, submitted ? digits.length : digits.length + 1)
+    : length;
   return {
-    digits, status, focused, setFocused, onChangeText, verify, announcement,
+    digits, status, focused, setFocused, onChangeText, verify, announcement, boxCount, autoVerify,
     inputEditable: args.enabled !== false && status === 'idle',
   };
 }

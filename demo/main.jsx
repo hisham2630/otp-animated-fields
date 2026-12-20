@@ -4,10 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { OtpAnimatedField, otpThemeDark, otpThemeLight } from 'otp-animated-fields/web';
 
 const presets = [
-  { outcome: 'success', label: 'Success', code: '482916' },
-  { outcome: 'error', label: 'Error', code: '111111' },
-  { outcome: 'warning', label: 'Warning', code: '222222' },
-  { outcome: 'connection-error', label: 'Connection Error', code: '333333' },
+  { outcome: 'success', label: 'Success', code: '482916', pin: '00482916' },
+  { outcome: 'error', label: 'Error', code: '111111', pin: '1111' },
+  { outcome: 'warning', label: 'Warning', code: '222222', pin: '222222222222' },
+  { outcome: 'connection-error', label: 'Connection Error', code: '333333', pin: '3333333333333333' },
 ];
 const labels = {
   idle: 'Ready',
@@ -41,16 +41,21 @@ function Icon({ name }) {
 function Demo() {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [length, setLength] = useState(6);
-  const samples = presets.map(item => ({
-    ...item,
-    code: item.code.repeat(Math.ceil(length / item.code.length)).slice(0, length),
-  }));
+  const [dynamicLength, setDynamicLength] = useState(false);
+  const [minLength, setMinLength] = useState(1);
+  const [maxLength, setMaxLength] = useState(16);
+  const samples = presets.map(item => {
+    const pattern = dynamicLength ? item.pin : item.code;
+    const size = dynamicLength ? Math.max(minLength, Math.min(maxLength, pattern.length)) : length;
+    return { ...item, code: pattern.repeat(Math.ceil(size / pattern.length)).slice(0, size) };
+  });
   const [status, setStatus] = useState('idle');
   const [autoVerify, setAutoVerify] = useState(true);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const field = useRef(null);
   const busy = status === 'verifying' || status === 'error';
+  const canVerify = dynamicLength ? code.length >= minLength && code.length <= maxLength : code.length === length;
 
   function reset() {
     field.current.reset();
@@ -78,48 +83,85 @@ function Demo() {
       </header>
       <main>
         <h1>Animated OTP input</h1>
-        <p id="hint">Choose a sample or enter {length} {length === 1 ? 'digit' : 'digits'}.</p>
+        <p id="hint">{dynamicLength
+          ? 'Type or paste a sample PIN. Use Backspace to remove digits, then press Enter or Verify.'
+          : `Choose a sample or enter ${length} ${length === 1 ? 'digit' : 'digits'}.`}</p>
         <section aria-label="Try the OTP field">
           <div className="toolbar">
             <span className="status" data-state={error ? 'error' : status}>
-              {error || labels[status]}
+              {error || (status === 'error' && dynamicLength && code.length < minLength
+                ? `Enter at least ${minLength} ${minLength === 1 ? 'digit' : 'digits'}.`
+                : labels[status])}
             </span>
             <button onClick={reset}><Icon name="reset" />Reset</button>
           </div>
           <OtpAnimatedField
             ref={field}
             length={length}
+            dynamicLength={dynamicLength}
+            minLength={minLength}
+            maxLength={maxLength}
             id="sample-code"
             className="field"
             aria-label="Demo code"
             aria-describedby="hint"
             theme={dark ? otpThemeDark : otpThemeLight}
-            autoVerify={autoVerify}
+            autoVerify={!dynamicLength && autoVerify}
             onVerify={async value => samples.find(item => item.code === value)?.outcome ?? 'error'}
             onCodeChange={value => { setCode(value); setError(''); }}
             onInputRejected={({ expectedLength, actualLength }) =>
-              setError(`Expected ${expectedLength} ${expectedLength === 1 ? 'digit' : 'digits'}, but received ${actualLength}.`)}
+              setError(`Expected ${dynamicLength ? 'at most ' : ''}${expectedLength} ${expectedLength === 1 ? 'digit' : 'digits'}, but received ${actualLength}.`)}
             onStatusChanged={setStatus}
             onFailed={() => setError('Incorrect code. Try again.')}
           />
           <div className="mode">
-            <select aria-label="Code length" value={length}
-              onChange={event => setLength(Number(event.target.value))}>
-              {Array.from({ length: 16 }, (_, i) => (
-                <option key={i} value={i + 1}>{i + 1} {i === 0 ? 'digit' : 'digits'}</option>
-              ))}
-            </select>
             <label>
-              <input type="checkbox" role="switch" checked={autoVerify}
-                onChange={event => { setAutoVerify(event.target.checked); reset(); }} />
-              Auto verify
+              <input type="checkbox" role="switch" checked={dynamicLength}
+                onChange={event => setDynamicLength(event.target.checked)} />
+              Dynamic Length
             </label>
-            {!autoVerify && (
-              <button disabled={status !== 'idle' || code.length !== length}
+            {dynamicLength ? (
+              <span className="count">{code.length} / {maxLength} digits</span>
+            ) : (
+              <label>
+                <input type="checkbox" role="switch" checked={autoVerify}
+                  onChange={event => { setAutoVerify(event.target.checked); reset(); }} />
+                Auto verify
+              </label>
+            )}
+          </div>
+          <div className="mode limits">
+            {dynamicLength ? (
+              <>
+                <label>Min
+                  <select aria-label="Minimum length" value={minLength}
+                    onChange={event => setMinLength(Number(event.target.value))}>
+                    {Array.from({ length: maxLength }, (_, i) => <option key={i}>{i + 1}</option>)}
+                  </select>
+                </label>
+                <label>Max
+                  <select aria-label="Maximum length" value={maxLength}
+                    onChange={event => setMaxLength(Number(event.target.value))}>
+                    {Array.from({ length: 17 - minLength }, (_, i) => <option key={i}>{minLength + i}</option>)}
+                  </select>
+                </label>
+              </>
+            ) : (
+              <label>Length
+                <select aria-label="Code length" value={length}
+                  onChange={event => setLength(Number(event.target.value))}>
+                  {Array.from({ length: 16 }, (_, i) => (
+                    <option key={i} value={i + 1}>{i + 1} {i === 0 ? 'digit' : 'digits'}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {(dynamicLength || !autoVerify) && (
+              <button disabled={status !== 'idle' || !canVerify}
                 onClick={() => field.current.verify()}>Verify</button>
             )}
           </div>
-          <div className={length > 12 ? 'actions long' : 'actions'}>
+          <div className={(dynamicLength ? maxLength : length) > 12 ? 'actions long' : 'actions'}>
             {samples.map(item => (
               <button key={item.code} disabled={busy} aria-pressed={code === item.code}
                 data-outcome={item.outcome} onClick={() => tryCode(item.code)}>

@@ -27,9 +27,9 @@ before(async () => {
         window.unmount = () => root.unmount();
         window.reset = () => ref.current.reset();
         window.verify = () => ref.current.verify();
-        window.render = (enabled = true, autoVerify = true, theme = {}, length = 4) => root.render(
+        window.render = (enabled = true, autoVerify = true, theme = {}, length = 4, options = {}) => root.render(
           <StrictMode>
-            <OtpAnimatedField ref={ref} length={length} autoFocus autoVerify={autoVerify} testID="otp" enabled={enabled}
+            <OtpAnimatedField ref={ref} length={length} autoFocus autoVerify={autoVerify} testID="otp" enabled={enabled} {...options}
               theme={{ morphDurationMs: 80, minVerifyingMs: 110, successDurationMs: 100, errorDurationMs: 100,
                 warningDurationMs: 180, connectionErrorDurationMs: 200, ...theme }}
               onVerify={code => new Promise((resolve, reject) => requests.push({ code, resolve, reject }))}
@@ -442,3 +442,225 @@ test('a separator following the last digit cannot trigger early verification', a
   await page.keyboard.type('1234-56');
   await assertRejected(page, input, 4, 6);
 });
+
+async function mountDynamic(t, options = {}, motion = 'reduce') {
+  const { page, input } = await mount(t, motion);
+  await page.evaluate(props => {
+    window.originalInput = document.querySelector('input');
+    render(true, true, {}, 4, { dynamicLength: true, ...props });
+  }, options);
+  await page.locator('input[enterkeyhint=done]').waitFor();
+  await page.evaluate(() => { events.length = 0; changes.length = 0; });
+  const boxes = page.locator('[aria-hidden="true"] > div').filter({ hasNot: page.locator('div') });
+  assert.equal(await boxes.count(), 1);
+  assert.equal(await input.getAttribute('maxlength'), null);
+  return { page, input, boxes };
+}
+
+test('dynamic entry and explicit submission at every length, including the maximum', async t => {
+  const { page, input, boxes } = await mountDynamic(t);
+  const pin = '0012345678901234';
+  for (let length = 1; length <= 16; length++) {
+    const code = pin.slice(0, length);
+    await paste(input, code);
+    assert.equal(await input.inputValue(), code);
+    assert.equal(await boxes.count(), Math.min(16, length + 1));
+    assert.equal(await boxes.last().textContent(), length === 16 ? '4' : '');
+    if (length === 16) await page.waitForTimeout(350);
+    assert.equal(await page.evaluate(() => requests.length), length - 1);
+    if (length % 2) await input.press('Enter');
+    await page.evaluate(() => { verify(); verify(); });
+    await input.press('Enter');
+    assert.equal(await page.evaluate(() => requests.length), length);
+    assert.equal(await page.evaluate(() => requests.at(-1).code), code);
+    assert.equal(await boxes.count(), length);
+    assert.equal(await input.isEditable(), false);
+    await page.evaluate(() => requests.at(-1).resolve(true));
+    await page.waitForFunction(pin => events.includes('ok ' + pin), code);
+    await page.evaluate(() => reset());
+    await page.locator('[data-status=idle]').waitFor();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await boxes.count(), 1);
+  }
+  assert.equal(await input.evaluate(el => el === window.originalInput && el === document.activeElement), true);
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
+test('dynamic typing and deletion keep one trailing slot, focus and a stable input across wrapping', async t => {
+  const { page, input, boxes } = await mountDynamic(t);
+  const code = '0012345678901234';
+  await page.keyboard.type('٠۰1۲٣۴5678901234');
+  await page.waitForTimeout(350);
+  assert.deepEqual(await page.evaluate(() => changes), Array.from(code, (_, i) => code.slice(0, i + 1)));
+  assert.deepEqual(await page.evaluate(() => requests), []);
+  for (let n = code.length; n >= 0; n--) {
+    assert.equal(await input.inputValue(), code.slice(0, n));
+    assert.equal(await boxes.count(), Math.min(16, n + 1));
+    assert.deepEqual(await input.evaluate(el => [el === window.originalInput, el === document.activeElement,
+      el.selectionStart, el.selectionEnd]), [true, true, n, n]);
+    if (n) await page.keyboard.press('Backspace');
+  }
+  assert.deepEqual(await page.evaluate(() => events), []);
+});
+
+test('dynamic RTL editing preserves the caret on normalization, paste, selection and resize', async t => {
+  const { page, input, boxes } = await mountDynamic(t);
+  await paste(input, '٠۰1٢ ۳۴-٥٦78');
+  assert.equal(await input.inputValue(), '0012345678');
+  const sixth = await boxes.nth(5).boundingBox();
+  const seventh = await boxes.nth(6).boundingBox();
+  const last = await boxes.last().boundingBox();
+  assert.ok(seventh.y > sixth.y && seventh.x < sixth.x && seventh.x < last.x);
+  const center = await page.locator('main').evaluate(el => el.getBoundingClientRect().x + el.clientWidth / 2);
+  assert.ok(Math.abs((seventh.x + last.x + last.width) / 2 - center) < 1);
+  await page.mouse.click(seventh.x + seventh.width / 2, seventh.y + seventh.height / 2);
+  assert.equal(await input.evaluate(el => el.selectionStart), 6);
+  await page.keyboard.type('۹');
+  assert.equal(await input.inputValue(), '00123495678');
+  assert.equal(await input.evaluate(el => el.selectionStart), 7);
+  await page.keyboard.press('Backspace');
+  await input.evaluate(el => el.setSelectionRange(2, 5));
+  await paste(input, '٠-۷');
+  assert.equal(await input.inputValue(), '000745678');
+  assert.equal(await input.evaluate(el => el.selectionStart), 4);
+  await page.locator('main').evaluate(el => { el.style.width = '900px'; });
+  await page.waitForFunction(() => document.querySelector('input').clientWidth > 600);
+  assert.equal(await input.evaluate(el => el.selectionStart), 4);
+  await page.keyboard.press('Delete');
+  await page.keyboard.type('3');
+  assert.equal(await input.inputValue(), '000735678');
+  assert.equal(await input.evaluate(el => el.selectionStart), 5);
+  assert.deepEqual(await page.evaluate(() => events), []);
+});
+
+test('dynamic limits block short verification and reject a whole oversized edit, including a typed burst', async t => {
+  const { page, input, boxes } = await mountDynamic(t, { minLength: 3, maxLength: 5, autoVerify: false });
+  await input.fill('00');
+  await input.press('Enter');
+  await page.waitForFunction(() => events.includes('idle'));
+  assert.deepEqual(await page.evaluate(() => events), ['error', 'idle']);
+  assert.equal(await input.inputValue(), '00');
+  assert.equal(await boxes.count(), 3);
+  await page.evaluate(() => { events.length = 0; });
+  await paste(input, '١-۲ ٣۴٥6');
+  await assertRejected(page, input, 5, 8);
+  assert.equal(await boxes.count(), 1);
+  assert.equal(await page.getByRole('status').textContent(), 'Expected at most 5 digits, but received 8.');
+  await page.evaluate(() => { events.length = 0; rejections.length = 0; });
+  await page.keyboard.type('01234567');
+  await page.evaluate(() => verify());
+  await assertRejected(page, input, 5, 8);
+  await paste(input, '٠۰1');
+  await page.evaluate(() => { verify(); });
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['001']);
+});
+
+test('a single-slot dynamic PIN waits for confirmation and never submits a rejected prefix', async t => {
+  const { page, input, boxes } = await mountDynamic(t, { maxLength: 1 });
+  await paste(input, '۰');
+  assert.equal(await boxes.count(), 1);
+  assert.equal(await boxes.first().textContent(), '0');
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => requests.length), 0);
+  await page.keyboard.type('١');
+  await input.press('Enter');
+  await assertRejected(page, input, 1, 2);
+  await input.fill('0');
+  await page.evaluate(() => render(false, true, {}, 4, { dynamicLength: true, maxLength: 1 }));
+  await page.locator('input:disabled').waitFor();
+  await page.evaluate(() => { verify(); });
+  assert.deepEqual(await page.evaluate(() => requests), []);
+  assert.equal(await input.inputValue(), '0');
+});
+
+test('changing dynamic limits or mode cancels old verification, changing unused length leaves a PIN alone', async t => {
+  const { page, input } = await mountDynamic(t);
+  await input.fill('012');
+  await page.evaluate(() => render(true, true, {}, 8, { dynamicLength: true, name: 'updated' }));
+  await page.locator('input[name=updated]').waitFor();
+  assert.equal(await input.inputValue(), '012');
+  await input.press('Enter');
+  await page.evaluate(() => render(true, true, {}, 8, { dynamicLength: true, minLength: 2, maxLength: 3 }));
+  await page.locator('[data-status=idle]').waitFor();
+  assert.equal(await input.inputValue(), '');
+  await page.evaluate(() => requests[0].resolve('warning'));
+  await input.fill('123');
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => requests.length), 1);
+  await page.evaluate(() => render(true, true, {}, 3, { minLength: 1, maxLength: 1 }));
+  await page.locator('input:not([enterkeyhint])').waitFor();
+  assert.equal(await input.inputValue(), '');
+  await input.fill('123');
+  await page.waitForFunction(() => requests.length === 2);
+  assert.equal(await page.evaluate(() => events.includes('warned')), false);
+});
+
+test('invalid dynamic ranges fail early and fixed fields ignore dynamic limits', () => {
+  for (const [minLength, maxLength] of [[0, 1], [2, 1], [1, 1.5], [NaN, 16], [1, Infinity]]) {
+    const props = { minLength, maxLength, onVerify: async () => true };
+    assert.throws(() => renderToString(createElement(OtpAnimatedField, { ...props, dynamicLength: true })), RangeError);
+    assert.doesNotThrow(() => renderToString(createElement(OtpAnimatedField, props)));
+  }
+});
+
+test('dynamic boxes animate growth and shrinkage without losing the active edit', async t => {
+  const { page, input, boxes } = await mountDynamic(t, {}, 'no-preference');
+  await page.locator('main').evaluate(el => { el.style.width = '380px'; });
+  await page.waitForFunction(() => document.getAnimations().every(a => a.effect.getTiming().iterations === Infinity));
+  const first = await boxes.first().boundingBox();
+  await page.keyboard.type('0');
+  const transitions = await boxes.first().evaluate(node => node.getAnimations().map(a => a.transitionProperty));
+  assert.ok(transitions.includes('left'));
+  await page.keyboard.type('12345678901');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('7');
+  await page.waitForFunction(() => document.querySelectorAll('[aria-hidden=true] > div').length === 12);
+  await page.waitForFunction(() => document.getAnimations().every(a => a.effect.getTiming().iterations === Infinity));
+  assert.ok((await boxes.first().boundingBox()).x < first.x);
+  assert.equal(await input.inputValue(), '01234567897');
+  assert.equal(await input.evaluate(el => el.selectionStart), 11);
+  await input.fill('');
+  await page.waitForFunction(() => document.querySelectorAll('[aria-hidden=true] > div').length === 1);
+  assert.equal(await input.evaluate(el => el === document.activeElement), true);
+});
+
+test('submitting during a dynamic deletion discards leaving slots before orbiting', async t => {
+  const { page, input, boxes } = await mountDynamic(t, {}, 'no-preference');
+  await input.fill('001234567890');
+  await input.evaluate(el => el.setSelectionRange(3, el.value.length));
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[style*="dotted"]'));
+  assert.deepEqual(await boxes.allTextContents(), ['0', '0', '1']);
+  assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['001']);
+  await page.evaluate(() => { reset(); requests[0].resolve(true); });
+  await page.locator('[data-status=idle]').waitFor();
+  assert.equal(await boxes.count(), 1);
+  assert.equal(await input.inputValue(), '');
+});
+
+for (const [outcome, callback] of [
+  ['success', 'ok 001'], ['error', 'failed'], ['warning', 'warned'], ['connection-error', 'disconnected'],
+]) {
+  test(`dynamic ${outcome} orbits just the submitted digits and dispatches one callback`, async t => {
+    const { page, input, boxes } = await mountDynamic(t, { autoVerify: false }, 'no-preference');
+    await paste(input, '٠۰1');
+    assert.equal(await boxes.count(), 4);
+    await input.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[style*="dotted"]'));
+    assert.equal(await boxes.count(), 3);
+    assert.deepEqual(await boxes.allTextContents(), ['0', '0', '1']);
+    await page.evaluate(result => { verify(); verify(); requests[0].resolve(result); }, outcome);
+    await page.waitForFunction(name => events.includes(name), callback);
+    assert.deepEqual(await page.evaluate(() => requests.map(r => r.code)), ['001']);
+    const failed = outcome === 'error';
+    assert.deepEqual(await page.evaluate(() => events),
+      ['verifying', outcome, ...(failed ? ['idle'] : []), callback]);
+    assert.equal(await input.inputValue(), failed ? '' : '001');
+    assert.equal(await input.isEditable(), failed);
+    if (!failed) await page.evaluate(() => reset());
+    await page.waitForFunction(() => document.querySelectorAll('[aria-hidden=true] > div').length === 1);
+    assert.equal(await boxes.first().textContent(), '');
+  });
+}
